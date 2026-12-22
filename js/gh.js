@@ -351,7 +351,7 @@ addEventListener("DOMContentLoaded", () => {
 
 const SCRIPTS = ["md", "nav", "find", "edit", "table", "complete", "tree", "menu", "img", "boot"];
 const loadScripts = () => SCRIPTS.reduce((p, n) => p.then(() => new Promise((ok, no) => { const s = document.createElement("script"); s.src = "js/" + n + ".js?v=" + APPV; s.onload = ok; s.onerror = no; document.body.appendChild(s); })), Promise.resolve());
-const APPV = "1";
+const APPV = "2";
 
 async function boot() {
   if (!CFG) return setup();
