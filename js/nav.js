@@ -404,7 +404,9 @@ const LOGAT = {};
 let LOGAGAIN = false;
 function logTouch() { const m = kday().slice(0, 7); if (LOGAT[m] === -1) { LOGAGAIN = true; return; } LOGAT[m] = 0; calLoad(m); }
 function calLoad(m, again) {
-  const now = kday().slice(0, 7), key = "mdv:log:" + m, have = LOG[m] && typeof LOG[m] === "object";
+  const now = kday().slice(0, 7), key = "mdv:log:" + m;
+  if (m === now && !LOG[m] && !again) try { const c = JSON.parse(localStorage.getItem(key)); if (c) LOG[m] = c; } catch (e) {}   // 이번 달은 지난번에 받은 것을 먼저 보이고 뒤에서 새로 받는다
+  const have = LOG[m] && typeof LOG[m] === "object";
   const stale = m === now && have && Date.now() - (LOGAT[m] || 0) > 60e3;
   if (LOG[m] === "wait" || LOGAT[m] === -1 || (LOG[m] && !again && !stale)) return;
   if (m > now) { LOG[m] = {}; return; }   // 앞날에는 기록이 없다(저널만 본다)

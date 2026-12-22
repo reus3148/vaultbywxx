@@ -279,8 +279,8 @@ async function apiLog(m) {
   const runs = new Map();
   for (const c of all) {
     const t = Date.parse(c.commit.committer.date), day = iso(t + tz).slice(0, 10);
-    let R = runs.get(day); if (!R) runs.set(day, R = { base: (c.parents[0] && c.parents[0].sha) || c.sha, head: c.sha, app: new Map() });
-    R.head = c.sha;
+    let R = runs.get(day); if (!R) runs.set(day, R = { base: (c.parents[0] && c.parents[0].sha) || c.sha, head: c.sha, shas: [], app: new Map() });
+    R.head = c.sha; R.shas.push(c.sha);
     const am = APP_MSG.exec(c.commit.message.split("\n")[0]); if (am) R.app.set(am[1] + ".md", t);
   }
   const days = {}, list = [...runs];
@@ -288,8 +288,20 @@ async function apiLog(m) {
     if (R.base === R.head) return;
     const r = await GH.f(GH.repo("compare/" + R.base + "..." + R.head)); if (!r.ok) { partial = true; return; }
     const j = await r.json(), files = [];
-    if ((j.files || []).length >= 300) partial = true;
-    for (const f of j.files || []) {
+    let fl = j.files || [];
+    if (fl.length >= 300) {   // 하루에 300개 넘게 바뀌면 견주기가 잘린다(그림을 한꺼번에 넣은 날): 커밋마다 읽어 모은다
+      const by = new Map();
+      for (const sha of R.shas.slice(-60)) {
+        const c = await GH.f(GH.repo("commits/" + sha)); if (!c.ok) { partial = true; continue; }
+        for (const f of (await c.json()).files || []) {
+          const o = by.get(f.filename);
+          by.set(f.filename, { filename: f.filename, status: f.status, patch: (o && f.status !== "removed" ? o.patch + "\n" : "") + (f.patch || "") });
+        }
+      }
+      if (R.shas.length > 60) partial = true;
+      fl = [...by.values()];
+    }
+    for (const f of fl) {
       if (f.status === "removed" || !okPath(f.filename) || (JOURNAL && f.filename.startsWith(JOURNAL + "/"))) continue;
       const F = { f: f.filename, add: [], t: R.app.get(f.filename) || 0 }; if (F.t) F.app = 1;
       for (const l of (f.patch || "").split("\n")) if (l[0] === "+" && l.slice(1).trim() && F.add.length < 600) F.add.push(l.slice(1).trim().slice(0, 300));
@@ -351,7 +363,7 @@ addEventListener("DOMContentLoaded", () => {
 
 const SCRIPTS = ["md", "nav", "find", "edit", "table", "complete", "tree", "menu", "img", "boot"];
 const loadScripts = () => SCRIPTS.reduce((p, n) => p.then(() => new Promise((ok, no) => { const s = document.createElement("script"); s.src = "js/" + n + ".js?v=" + APPV; s.onload = ok; s.onerror = no; document.body.appendChild(s); })), Promise.resolve());
-const APPV = "2";
+const APPV = "3";
 
 async function boot() {
   if (!CFG) return setup();
