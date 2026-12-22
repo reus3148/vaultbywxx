@@ -1,0 +1,341 @@
+// 연결 설정 · GitHub에서 폴더 읽기 · 편집 API
+// 서버도 빌드도 없다: 브라우저가 GitHub API로 저장소의 md 폴더를 읽어 목록을 만들고, 고친 글을 그대로 커밋한다.
+// 설정(저장소·토큰)은 이 기기의 localStorage에만 둔다.
+"use strict";
+const $ = s => document.querySelector(s), enc = encodeURIComponent;
+
+const CFG_KEY = "mdv:cfg";
+const cfgLoad = () => { try { const c = JSON.parse(localStorage.getItem(CFG_KEY) || "null"); return c && typeof c.repo === "string" ? c : null; } catch (e) { return null; } };
+const CFG = cfgLoad();
+const trimSl = s => String(s || "").trim().replace(/^\/+|\/+$/g, "");
+
+// 다른 스크립트가 읽는 값들(예전에는 빌드가 페이지에 박아 넣었다)
+var DATA = [], LINKS = {}, FILES = {}, WIKI = { files: {}, all: "" }, NAMES_ALL = [];
+var BUILT = Math.floor(Date.now() / 1000) + 3e8;   // 목록은 열 때마다 GitHub에서 새로 읽으니, 기기에 덧입혀 둔 저장본·동작은 다음에 열 때 모두 낡은 것이다
+var ROOT = "", JOURNAL = "", ATTACH = "", BRANCH = "", HEAD = "", READONLY = true, EMPTY_REPO = false;
+const IMGS = new Map();   // 그림 이름 → { sha, path }
+const IMG_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
+const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", avif: "image/avif", bmp: "image/bmp" };
+
+const GH = {
+  api: (CFG && CFG.api) || "https://api.github.com",
+  repo: p => GH.api + "/repos/" + CFG.repo + (p ? "/" + p : ""),
+  f: (u, init = {}) => fetch(u, { cache: "no-store", ...init, headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(CFG.token ? { Authorization: "Bearer " + CFG.token } : {}), ...(init.headers || {}) } }),
+  contents: p => GH.repo("contents/" + p.split("/").map(enc).join("/")),
+  git: (p, init) => GH.f(GH.repo("git/" + p), init),
+  raw: p => "https://raw.githubusercontent.com/" + CFG.repo + "/" + (HEAD || BRANCH) + "/" + p.split("/").map(enc).join("/"),
+};
+const store = async () => { try { return await caches.open("mdv-blob"); } catch (e) { return null; } };
+
+// 내용(sha)으로 받는다: 한 번 받은 글·그림은 기기에 두고 다시 받지 않는다
+async function blobGet(sha, path, kind) {
+  const c = await store(), key = "/b/" + sha;
+  if (c) { const hit = await c.match(key); if (hit) return kind === "blob" ? hit.blob() : hit.text(); }
+  let r;
+  if (CFG.token || GH.api !== "https://api.github.com") r = await GH.f(GH.repo("git/blobs/" + sha), { headers: { Accept: "application/vnd.github.raw+json" }, cache: "default" });
+  else r = await fetch(GH.raw(path));   // 토큰 없이 여는 공개 저장소: API 횟수 제한(시간당 60번)을 피해 원문 주소로 받는다
+  if (!r.ok) throw new Error("blob " + r.status);
+  const ext = (path.split(".").pop() || "").toLowerCase(), b = await r.blob();
+  const body = kind === "blob" ? new Blob([b], { type: MIME[ext] || b.type || "application/octet-stream" }) : b;
+  if (c) try { await c.put(key, new Response(body, { headers: { "Content-Type": kind === "blob" ? body.type : "text/plain; charset=utf-8" } })); } catch (e) {}
+  return kind === "blob" ? body : body.text();
+}
+const ghText = f => blobGet(WIKI.files[f], f + ".md", "text");
+const IMGURL = {};
+async function ghImg(name) {   // 그림 이름 → 화면에 넣을 주소(없으면 null)
+  if (IMGURL[name]) return IMGURL[name];
+  const im = IMGS.get(name); if (!im) return null;
+  try { return IMGURL[name] = URL.createObjectURL(await blobGet(im.sha, im.path, "blob")); } catch (e) { return null; }
+}
+async function ghImgBlob(name) { const im = IMGS.get(name); if (!im) return null; try { return await blobGet(im.sha, im.path, "blob"); } catch (e) { return null; } }
+
+// ---- 폴더 → 목록 (X.md = X/ 폴더의 대문 페이지) ----
+const natKey = s => s.split(/([0-9]+)/).map((p, i) => i % 2 ? +p : p.toLowerCase());
+const natCmp = (a, b) => { const x = natKey(a), y = natKey(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if (x[i] === y[i]) continue; if (x[i] === undefined) return -1; if (y[i] === undefined) return 1; return typeof x[i] === typeof y[i] ? (x[i] < y[i] ? -1 : 1) : typeof x[i] === "number" ? -1 : 1; } return 0; };
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function buildModel(entries) {
+  const hidden = p => p.split("/").some(x => x.startsWith(".") || x === "node_modules" || x === "_site");
+  const inRoot = p => !ROOT || p.startsWith(ROOT + "/");
+  const nodes = new Map(), kids = new Map();   // 경로 → 노드, 경로 → 자식 경로들
+  const node = rel => {
+    let n = nodes.get(rel); if (n) return n;
+    nodes.set(rel, n = { t: rel.split("/").pop(), f: rel, virt: 1, c: [] });
+    const up = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+    if (up !== ROOT) node(up);
+    if (!kids.has(up)) kids.set(up, new Set());
+    kids.get(up).add(rel);
+    return n;
+  };
+  const names = new Set(), jcount = new Map();
+  for (const e of entries) {
+    if (e.type !== "blob" || hidden(e.path)) continue;
+    if (IMG_EXT.test(e.path)) { const nm = e.path.split("/").pop(); if (!IMGS.has(nm)) IMGS.set(nm, { sha: e.sha, path: e.path }); continue; }
+    if (!/\.md$/i.test(e.path) || !inRoot(e.path)) continue;
+    const rel = e.path.slice(0, -3), n = node(rel);
+    delete n.virt; WIKI.files[rel] = e.sha; FILES[rel] = null; names.add(n.t);
+    if (DAY_RE.test(n.t) && rel.includes("/")) { const d = rel.slice(0, rel.lastIndexOf("/")); jcount.set(d, (jcount.get(d) || 0) + 1); }
+  }
+  // 저널 폴더: 설정에 없으면 날짜 파일(YYYY-MM-DD.md)이 가장 많은 폴더
+  if (CFG.journal != null) JOURNAL = trimSl(CFG.journal);
+  else JOURNAL = [...jcount].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+  // 첨부 폴더: 설정 → 그림이 가장 많은 폴더 → attachments
+  if (CFG.attach) ATTACH = trimSl(CFG.attach);
+  else {
+    const ic = new Map(); for (const im of IMGS.values()) { const d = im.path.includes("/") ? im.path.slice(0, im.path.lastIndexOf("/")) : ""; ic.set(d, (ic.get(d) || 0) + 1); }
+    const top = [...ic].sort((a, b) => b[1] - a[1])[0];
+    ATTACH = top ? top[0] : (ROOT ? ROOT + "/" : "") + "attachments";
+  }
+  for (const [up, set] of kids) { const arr = [...set].sort((a, b) => natCmp(a.split("/").pop(), b.split("/").pop())).map(r => nodes.get(r)); if (up === ROOT) DATA.push(...arr); else nodes.get(up).c = arr; }
+  if (JOURNAL) {
+    let j = nodes.get(JOURNAL);
+    if (j) { const up = JOURNAL.includes("/") ? JOURNAL.slice(0, JOURNAL.lastIndexOf("/")) : ""; const arr = up === ROOT ? DATA : nodes.get(up) ? nodes.get(up).c : DATA; const i = arr.indexOf(j); if (i >= 0) arr.splice(i, 1); }
+    else nodes.set(JOURNAL, j = { t: JOURNAL.split("/").pop(), f: JOURNAL, virt: 1, c: [] });
+    j.journal = 1; j.c.sort((a, b) => b.t.localeCompare(a.t));
+    DATA.push(j);
+  }
+  const all = [...nodes.values()];
+  for (const n of [...all.filter(n => !n.virt), ...all.filter(n => n.virt)]) { if (!(n.t in LINKS)) LINKS[n.t] = n.f; LINKS[n.f] = n.f; if (n.virt) FILES[n.f] = ""; }
+  for (const n of all) if (!n.virt) delete n.virt;
+  NAMES_ALL = [...names].sort();
+}
+
+// 글을 다 받은 뒤: 하위 페이지를 윗 페이지 글의 링크·제목 순서로 세운다(없으면 이름순)
+function ghReorder() {
+  const pos = text => {
+    const m = new Map(), body = String(text || "");
+    for (const x of body.matchAll(/(?<!!)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) { const n = x[1].trim().replace(/\\$/, "").trim().split("/").pop(); if (!m.has(n)) m.set(n, m.size); }
+    for (const x of body.matchAll(/^#{1,6}\s+(.+?)\s*#*$/gm)) { const n = x[1].trim(); if (!m.has(n)) m.set(n, m.size); }
+    return m;
+  };
+  let moved = false;
+  const walk = n => {
+    if (!n.journal && !n.virt && n.c.length > 1 && FILES[n.f]) {
+      const p = pos(FILES[n.f]);
+      if (p.size) { const next = n.c.map((c, i) => [c, p.has(c.t) ? p.get(c.t) : 1e9, i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]); if (next.some((c, i) => c !== n.c[i])) { n.c = next; moved = true; } }
+    }
+    n.c.forEach(walk);
+  };
+  DATA.forEach(walk);
+  return moved;
+}
+
+// ---- 편집 API: /api/file · /api/tree · /api/img을 브라우저에서 한다 ----
+const te = new TextEncoder();
+const send = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
+const okSeg = p => typeof p === "string" && p.length < 300 && !/\\/.test(p) && !p.split("/").some(x => !x || x === ".." || x.startsWith("."));
+const okPath = p => okSeg(p) && /\.md$/.test(p) && (!ROOT || p.startsWith(ROOT + "/"));
+const okNode = p => typeof p === "string" && okPath(p + ".md") && !(JOURNAL && (p === JOURNAL || p.startsWith(JOURNAL + "/")));
+const toB64 = text => { const b = te.encode(text); let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64 = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, "")), c => c.charCodeAt(0)));
+const NOTOKEN = "토큰이 없어 읽기만 돼요. ⋮ › 연결 설정에서 토큰을 넣어 주세요.";
+const denied = r => r.status === 401 ? "토큰이 만료됐거나 틀려요. ⋮ › 연결 설정에서 다시 넣어 주세요." : r.status === 403 || r.status === 404 ? "토큰에 이 저장소를 고칠 권한이 없어요(Contents: Read and write)." : null;
+
+async function apiFile(method, q, body) {
+  if (method === "GET") {
+    const path = q.get("path");
+    if (!okPath(path)) return send({ error: "고칠 수 없는 경로예요." }, 400);
+    const r = await GH.f(GH.contents(path) + "?ref=" + enc(BRANCH));
+    if (r.status === 404) return send({ text: "", sha: null });
+    if (!r.ok) return send({ error: "GitHub에서 읽지 못했어요 (" + r.status + ")." }, 502);
+    const j = await r.json();
+    if (j.encoding === "base64" && (j.content || !j.size)) return send({ text: fromB64(j.content || ""), sha: j.sha });
+    const big = await GH.f(GH.contents(path) + "?ref=" + enc(BRANCH), { headers: { Accept: "application/vnd.github.raw+json" } });   // 1MB를 넘는 파일은 본문이 따로 온다
+    if (!big.ok) return send({ error: "파일이 너무 커서 GitHub에서 읽지 못했어요 (" + big.status + ")." }, 502);
+    return send({ text: await big.text(), sha: j.sha });
+  }
+  if (READONLY) return send({ error: NOTOKEN }, 403);
+  const { path, text, sha } = body || {};
+  if (!okPath(path) || typeof text !== "string") return send({ error: "고칠 수 없는 내용이에요." }, 400);
+  if (te.encode(text).length > 950000) return send({ error: "파일이 너무 커요(1MB 가까이). 페이지를 나눠 주세요." }, 400);
+  const r = await GH.f(GH.contents(path), {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message: (sha ? "편집: " : "만듦: ") + path.replace(/\.md$/, ""), content: toB64(text), ...(EMPTY_REPO ? {} : { branch: BRANCH }), ...(sha ? { sha } : {}) }),
+  });
+  if (r.status === 409 || r.status === 422) return send({ error: "그 사이 다른 곳에서 이 파일이 바뀌었어요. 다시 불러와 고쳐 주세요.", conflict: true }, 409);
+  if (!r.ok) return send({ error: denied(r) || "GitHub에 저장하지 못했어요 (" + r.status + ")." }, 502);
+  const j = await r.json(); EMPTY_REPO = false;
+  return send({ sha: j.content && j.content.sha, commit: j.commit && j.commit.sha });
+}
+
+// { moves: [[from, to]] | deletes: [from], writes: [{path, text}] } 또는 { revert: 커밋 sha } 또는 { order, sha, writes }
+// 페이지는 X.md와 X/ 아래 전부다(경로는 .md 없이). 옮긴 파일들과 링크를 고친 글을 커밋 하나로 묶는다(Git Data API). 그 사이 가지가 바뀌었으면 409
+async function apiTree(body) {
+  if (READONLY) return send({ error: NOTOKEN }, 403);
+  const jpost = (method, obj) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
+  const { moves = [], deletes = [], writes = [], revert, order, sha } = body || {};
+  const bad = m => send({ error: m || "할 수 없는 요청이에요." }, 400);
+  const gone = m => send({ error: "GitHub에서 처리하지 못했어요 (" + m + ")." }, 502);
+  let r = await GH.f(GH.repo("commits/" + enc(BRANCH)));
+  if (!r.ok) return gone("head " + r.status);
+  const h0 = await r.json(), head = h0.sha, hc = { message: h0.commit.message, tree: h0.commit.tree, parents: h0.parents };
+  let newTree, message;
+  if (revert) {
+    if (revert !== head) return send({ error: "그 뒤에 다른 변경이 있어 되돌리지 못했어요.", conflict: true }, 409);
+    if (!/^(옮김|이름 바꿈|지움|순서 바꿈): /.test(hc.message) || !hc.parents.length) return bad("되돌릴 수 있는 변경이 아니에요.");
+    r = await GH.git("commits/" + hc.parents[0].sha);
+    if (!r.ok) return gone("parent " + r.status);
+    newTree = (await r.json()).tree.sha;
+    message = "되돌림: " + hc.message.split("\n")[0];
+  } else {
+    if (!Array.isArray(moves) || !Array.isArray(deletes) || !Array.isArray(writes) || moves.length + deletes.length !== (order ? 0 : 1) || writes.length > 400) return bad();
+    if (order && !(typeof order === "string" && okPath(order + ".md") && writes.length === 1 && writes[0] && writes[0].path === order + ".md")) return bad("순서를 바꿀 수 없는 페이지예요.");
+    if (moves.length && !(Array.isArray(moves[0]) && moves[0].length === 2 && moves[0].every(okNode))) return bad("옮길 수 없는 경로예요.");
+    if (deletes.length && !okNode(deletes[0])) return bad("지울 수 없는 경로예요.");
+    let size = 0;
+    for (const w of writes) { if (!w || !okPath(w.path) || typeof w.text !== "string") return bad("고칠 수 없는 내용이에요."); size += te.encode(w.text).length; }
+    if (size > 3000000) return bad("한 번에 고칠 글이 너무 많아요.");
+    r = await GH.git("trees/" + hc.tree.sha + "?recursive=1");
+    if (!r.ok) return gone("tree " + r.status);
+    const tr = await r.json();
+    if (tr.truncated) return gone("저장소가 너무 커요");
+    const blobs = tr.tree.filter(e => e.type === "blob");
+    const under = (p, root) => p === root + ".md" || p.startsWith(root + "/");
+    const out = new Map();
+    if (order) {
+      const b = blobs.find(e => e.path === order + ".md");
+      if (!b) return send({ error: "그 페이지가 없어요. 새로 고쳐 주세요." }, 404);
+      if (b.sha !== sha) return send({ error: "그 사이 윗 페이지의 글이 바뀌었어요. 다시 해 주세요.", conflict: true }, 409);
+      message = "순서 바꿈: " + order;
+    } else if (deletes.length) {
+      const from = deletes[0], hits = blobs.filter(e => under(e.path, from));
+      if (!hits.length) return send({ error: "그 페이지가 없어요. 새로 고쳐 주세요." }, 404);
+      for (const h of hits) out.set(h.path, { path: h.path, mode: h.mode, type: "blob", sha: null });
+      message = "지움: " + from;
+    } else {
+      const [from, to] = moves[0];
+      if (from === to || to.startsWith(from + "/")) return bad("제 아래로는 옮길 수 없어요.");
+      const hits = blobs.filter(e => under(e.path, from));
+      if (!hits.length) return send({ error: "그 페이지가 없어요. 새로 고쳐 주세요." }, 404);
+      if (blobs.some(e => under(e.path, to) && !under(e.path, from))) return send({ error: "그 자리에 같은 이름의 페이지가 이미 있어요.", exists: true }, 409);
+      for (const h of hits) out.set(h.path, { path: h.path, mode: h.mode, type: "blob", sha: null });
+      for (const h of hits) { const np = to + h.path.slice(from.length); out.set(np, { path: np, mode: h.mode, type: "blob", sha: h.sha }); }
+      const dir = p => p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+      message = (dir(from) === dir(to) ? "이름 바꿈: " : "옮김: ") + from + " → " + to;
+    }
+    for (const w of writes) {
+      const e = out.get(w.path);
+      if (e ? e.sha === null : !blobs.some(x => x.path === w.path)) return bad("없는 파일은 고칠 수 없어요: " + w.path);
+      out.set(w.path, { path: w.path, mode: "100644", type: "blob", content: w.text });
+    }
+    r = await GH.git("trees", jpost("POST", { base_tree: hc.tree.sha, tree: [...out.values()] }));
+    if (!r.ok) return gone(denied(r) || "새 tree " + r.status);
+    newTree = (await r.json()).sha;
+  }
+  r = await GH.git("commits", jpost("POST", { message, tree: newTree, parents: [head] }));
+  if (!r.ok) return gone(denied(r) || "새 commit " + r.status);
+  const nc = await r.json();
+  r = await GH.git("refs/heads/" + BRANCH.split("/").map(enc).join("/"), jpost("PATCH", { sha: nc.sha, force: false }));
+  if (r.status === 422 || r.status === 409) return send({ error: "그 사이 다른 곳에서 저장소가 바뀌었어요. 다시 해 주세요.", conflict: true }, 409);
+  if (!r.ok) return gone("ref 갱신 " + r.status);
+  return send({ commit: nc.sha, at: Math.floor(Date.parse(nc.committer.date) / 1000) });
+}
+
+// 그림: 첨부 폴더 바로 아래 그림 파일 하나. 같은 이름이 있으면 덮어쓰지 않고 409(화면이 ' 2'를 붙여 다시 보낸다)
+const okImg = n => typeof n === "string" && n.length <= 120 && /^[^/\\.][^/\\]*\.(webp|jpe?g|png|gif)$/i.test(n) && !/[\u0000-\u001f\[\]|#^]/.test(n);
+const SITEIMG_RE = /^그림 \d{8}-\d{6}( \d)?\.(webp|jpe?g|png|gif)$/i;
+const attachPath = n => (ATTACH ? ATTACH + "/" : "") + n;
+async function apiImg(method, q, body) {
+  if (READONLY) return send({ error: NOTOKEN }, 403);
+  if (method === "DELETE") {   // 글에서 빠진 그림 지우기: 이 앱에서 올린 그림('그림 YYYYMMDD-HHMMSS…')만
+    const name = q.get("name");
+    if (!okImg(name) || !SITEIMG_RE.test(name)) return send({ error: "지울 수 없는 그림이에요." }, 400);
+    const g = await GH.f(GH.contents(attachPath(name)) + "?ref=" + enc(BRANCH));
+    if (g.status === 404) return send({ error: "없는 그림이에요." }, 404);
+    if (!g.ok) return send({ error: "GitHub에서 읽지 못했어요 (" + g.status + ")." }, 502);
+    const r = await GH.f(GH.contents(attachPath(name)), { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "그림 지움: " + name, sha: (await g.json()).sha, branch: BRANCH }) });
+    if (!r.ok) return send({ error: "GitHub에서 지우지 못했어요 (" + r.status + ")." }, 502);
+    IMGS.delete(name);
+    return send({ name });
+  }
+  const { name, data } = body || {};
+  if (!okImg(name) || typeof data !== "string" || !data || data.length > 3000000 || !/^[A-Za-z0-9+/]+=*$/.test(data)) return send({ error: "올릴 수 없는 그림이에요." }, 400);
+  if (IMGS.has(name)) return send({ error: "같은 이름의 그림이 있어요.", exists: true }, 409);
+  const r = await GH.f(GH.contents(attachPath(name)), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "그림: " + name, content: data, ...(EMPTY_REPO ? {} : { branch: BRANCH }) }) });
+  if (r.status === 409 || r.status === 422) return send({ error: "같은 이름의 그림이 있어요.", exists: true }, 409);
+  if (!r.ok) return send({ error: denied(r) || "GitHub에 올리지 못했어요 (" + r.status + ")." }, 502);
+  const j = await r.json(); EMPTY_REPO = false;
+  if (j.content && j.content.sha) IMGS.set(name, { sha: j.content.sha, path: attachPath(name) });
+  return send({ name });
+}
+
+// 화면 코드는 예전처럼 "/api/…"를 부른다
+async function apiFetch(u, init = {}) {
+  const url = new URL(u, location.href), method = (init.method || "GET").toUpperCase();
+  let body = null; if (init.body) try { body = JSON.parse(init.body); } catch (e) { return send({ error: "bad json" }, 400); }
+  const ep = url.pathname.split("/api/")[1];
+  try {
+    if (ep === "file") return await apiFile(method, url.searchParams, body);
+    if (ep === "tree") return await apiTree(body);
+    if (ep === "img") return await apiImg(method, url.searchParams, body);
+  } catch (e) { return send({ error: "연결을 확인해 주세요." }, 502); }
+  return send({ error: "not found" }, 404);
+}
+
+// ---- 연결 설정 화면 ----
+function setup(msg) {
+  const el = $("#setup"), c = cfgLoad() || {};
+  el.hidden = false; document.body.classList.add("setup-on");
+  const f = el.querySelector("form");
+  f.repo.value = c.repo || ""; f.token.value = c.token || ""; f.branch.value = c.branch || ""; f.root.value = c.root || "";
+  f.journal.value = c.journal != null ? c.journal : ""; f.attach.value = c.attach || "";
+  $("#setupMsg").textContent = msg || ""; $("#setupMsg").hidden = !msg;
+  $("#setupOff").hidden = !c.repo; $("#setupBack").hidden = !(c.repo && DATA.length);
+  if (!c.repo) f.repo.focus();
+}
+function wipeLocal(all) {   // 저장소가 바뀌면 앞 저장소의 초안·펴 둔 목록이 섞이지 않게 지운다
+  try { for (const k of Object.keys(localStorage)) if (/^(mdv:(saved$|ops$|draft:|imgdel$)|vault:)/.test(k) || (all && k === CFG_KEY)) localStorage.removeItem(k); } catch (e) {}
+  if (all) try { caches.delete("mdv-blob"); caches.delete("mdv-up"); } catch (e) {}
+}
+addEventListener("DOMContentLoaded", () => {
+  const el = $("#setup"), f = el.querySelector("form");
+  f.addEventListener("submit", e => {
+    e.preventDefault();
+    let repo = f.repo.value.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "").split("/").slice(0, 2).join("/");
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { $("#setupMsg").textContent = "저장소는 '주인/이름' 꼴로 적어 주세요. 예: octocat/notes"; $("#setupMsg").hidden = false; return; }
+    const old = cfgLoad() || {}, next = { repo, token: f.token.value.trim(), branch: f.branch.value.trim(), root: trimSl(f.root.value), attach: trimSl(f.attach.value) };
+    if (f.journal.value.trim()) next.journal = trimSl(f.journal.value);
+    if (old.api) next.api = old.api;
+    if (old.repo !== next.repo || (old.root || "") !== next.root) wipeLocal(false);
+    localStorage.setItem(CFG_KEY, JSON.stringify(next));
+    history.replaceState(null, "", location.pathname);
+    location.reload();
+  });
+  $("#setupOff").onclick = () => { if (confirm("이 기기에서 연결을 끊을까요? 토큰과 기기에 받아 둔 글이 지워져요. 저장소는 그대로예요.")) { wipeLocal(true); location.reload(); } };
+  $("#setupBack").onclick = () => { el.hidden = true; document.body.classList.remove("setup-on"); };
+  boot();
+});
+
+const SCRIPTS = ["md", "nav", "find", "edit", "table", "complete", "tree", "menu", "img", "boot"];
+const loadScripts = () => SCRIPTS.reduce((p, n) => p.then(() => new Promise((ok, no) => { const s = document.createElement("script"); s.src = "js/" + n + ".js?v=" + APPV; s.onload = ok; s.onerror = no; document.body.appendChild(s); })), Promise.resolve());
+const APPV = "1";
+
+async function boot() {
+  if (!CFG) return setup();
+  ROOT = trimSl(CFG.root); READONLY = !CFG.token;
+  const body = $("#noteBody"); body.innerHTML = '<p class="wait">불러오는 중…</p>';
+  let entries = null;
+  try {
+    const r = await GH.f(GH.repo(""));
+    if (r.status === 401) return setup("토큰이 틀리거나 만료됐어요.");
+    if (r.status === 404) return setup(CFG.token ? "저장소를 찾지 못했어요. 이름이 맞는지, 토큰의 Repository access에 이 저장소가 들어 있는지 확인해 주세요." : "저장소를 찾지 못했어요. 비공개 저장소면 토큰이 있어야 해요.");
+    if (r.status === 403) return setup("GitHub가 요청을 막았어요(횟수 제한일 수 있어요). 토큰을 넣거나 잠시 뒤에 다시 해 주세요.");
+    if (!r.ok) throw new Error("repo " + r.status);
+    const repo = await r.json();
+    BRANCH = CFG.branch || repo.default_branch || "main";
+    if (repo.permissions && repo.permissions.push === false) READONLY = true;
+    const t = await GH.git("trees/" + BRANCH.split("/").map(enc).join("/") + "?recursive=1");
+    if (t.status === 409 || t.status === 404) { entries = []; EMPTY_REPO = t.status === 409 || !repo.size; if (t.status === 404 && CFG.branch) return setup("'" + BRANCH + "' 가지를 찾지 못했어요."); }
+    else if (!t.ok) throw new Error("tree " + t.status);
+    else { const j = await t.json(); entries = j.tree || []; HEAD = j.sha || ""; if (j.truncated) console.warn("저장소가 커서 목록 일부만 받았어요."); }
+    try { localStorage.setItem("mdv:tree", JSON.stringify({ repo: CFG.repo, root: ROOT, branch: BRANCH, entries: entries.filter(e => e.type === "blob" && (/\.md$/i.test(e.path) || IMG_EXT.test(e.path))).map(e => ({ path: e.path, sha: e.sha, type: "blob" })) })); } catch (e) {}
+  } catch (err) {
+    // 인터넷이 끊겼으면 지난번에 받은 목록으로 연다(읽기만)
+    try { const c = JSON.parse(localStorage.getItem("mdv:tree") || "null"); if (c && c.repo === CFG.repo && c.root === ROOT) { entries = c.entries; BRANCH = c.branch; READONLY = true; } } catch (e) {}
+    if (!entries) { body.innerHTML = '<p class="wait">GitHub에 닿지 못했어요. 인터넷 연결을 확인하고 새로 고쳐 주세요.</p>'; return; }
+  }
+  buildModel(entries);
+  document.body.classList.toggle("ro", READONLY);
+  document.body.classList.toggle("nojournal", !JOURNAL);
+  await loadScripts();
+}
