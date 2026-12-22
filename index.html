@@ -9,6 +9,10 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="mdvault">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1b2027" media="(prefers-color-scheme: dark)">
 <title>mdvault</title>
@@ -18,7 +22,10 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<aside class="side" id="side" aria-label="목록"><nav class="tree" id="tree"></nav></aside>
+<aside class="side" id="side" aria-label="목록">
+  <div class="vhead" id="vaultHead" hidden><button type="button" id="vaultBtn" aria-haspopup="true" aria-expanded="false" aria-controls="vaultPop" title="볼트 바꾸기"><b id="vaultName"></b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4-4 4 4M8 14l4 4 4-4"/></svg></button><div class="vpop" id="vaultPop" hidden></div></div>
+  <nav class="tree" id="tree"></nav>
+</aside>
 <div class="scrim" id="scrim" hidden></div>
 <header class="bar"><div>
   <button type="button" class="ic" id="sideBtn" aria-controls="side" aria-expanded="false" title="목록" aria-label="목록"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
@@ -29,7 +36,7 @@
   <button type="button" id="noteFold" aria-pressed="false">모두 펴기</button>
   <button type="button" id="swNew" hidden>하위 페이지 추가</button>
   <button type="button" id="swReload">새로고침</button>
-  <button type="button" id="swConn">연결 설정</button>
+  <button type="button" id="swConn">볼트 설정</button>
 </div>
 <div class="find" id="find" hidden><input id="findIn" type="search" placeholder="전체 문서 검색 (Ctrl+K)" autocomplete="off" spellcheck="false" aria-label="검색"><div id="findList"></div></div>
 <main class="notebody" id="noteBody"></main>
@@ -68,10 +75,20 @@
   <div class="tgrid"><table id="tGrid"></table></div>
 </div>
 <div class="setup" id="setup" hidden>
+ <div class="sbox">
+  <h1>mdvault</h1>
+  <p>GitHub 저장소의 마크다운 폴더를 볼트처럼 열어 읽고 고칩니다. 글은 브라우저에서 GitHub로 바로 오갑니다.</p>
+  <p class="err" id="setupMsg" hidden></p>
+  <div id="setupAuth" hidden>
+    <a class="go gh" id="loginBtn" href="api/login"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.13v3.16c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>GitHub로 로그인</a>
+  </div>
+  <div id="setupPick" hidden>
+    <h2>볼트로 열 저장소</h2>
+    <div class="vlist" id="repoList"></div>
+    <p class="hint"><a href="api/install" id="installLink">저장소 고르기</a><button type="button" class="lnk" id="logoutBtn">로그아웃</button></p>
+  </div>
+  <details id="setupManual"><summary>토큰으로 직접 연결</summary>
   <form autocomplete="off">
-    <h1>mdvault</h1>
-    <p>GitHub 저장소의 마크다운 폴더를 그대로 읽고 고칩니다. 설정은 이 기기에만 저장되고, 글은 브라우저에서 GitHub로 바로 갑니다.</p>
-    <p class="err" id="setupMsg" hidden></p>
     <label>저장소<input name="repo" placeholder="주인/이름 (예: octocat/notes)" spellcheck="false" autocapitalize="off" required></label>
     <label>토큰<input name="token" type="password" placeholder="github_pat_… (공개 저장소를 읽기만 할 때는 비워 둠)" spellcheck="false" autocomplete="off"></label>
     <p class="hint">토큰은 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub › Fine-grained token</a>에서 만듭니다. Repository access에 이 저장소 하나만 고르고, Permissions › Contents를 <b>Read and write</b>로 주세요.</p>
@@ -81,8 +98,11 @@
       <label>저널 폴더<input name="journal" placeholder="비우면 날짜 파일(2026-01-01.md)이 있는 폴더" spellcheck="false" autocapitalize="off"></label>
       <label>그림 폴더<input name="attach" placeholder="비우면 그림이 가장 많은 폴더" spellcheck="false" autocapitalize="off"></label>
     </details>
-    <div class="row"><button type="submit" class="go">연결</button><button type="button" id="setupBack" hidden>닫기</button><button type="button" id="setupOff" class="del" hidden>연결 끊기</button></div>
+    <div class="row"><button type="submit" class="go">열기</button><button type="button" id="setupOff" class="del" hidden>이 볼트 빼기</button></div>
   </form>
+  </details>
+  <div class="row"><button type="button" id="setupBack" hidden>닫기</button></div>
+ </div>
 </div>
 <script src="js/gh.js"></script>
 </body>

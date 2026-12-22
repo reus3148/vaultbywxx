@@ -1,11 +1,13 @@
 # mdvault
 
-GitHub 저장소의 마크다운 폴더를 브라우저에서 읽고 고치는 웹앱입니다. 서버도 빌드도 없습니다. 정적 파일 몇 개가 전부이고, 브라우저가 GitHub API로 폴더를 직접 읽어 목록을 만들고 고친 글을 그대로 커밋합니다.
+GitHub 저장소의 마크다운 폴더를 볼트처럼 열어 읽고 고치는 웹앱입니다. 빌드가 없고, 정적 파일 몇 개가 전부입니다. 브라우저가 GitHub API로 폴더를 직접 읽어 목록을 만들고 고친 글을 그대로 커밋합니다.
 
-노트 저장소에는 아무것도 넣지 않습니다. 저장소 이름과 토큰만 알려 주면 됩니다.
+노트 저장소에는 아무것도 넣지 않습니다. GitHub로 로그인해 저장소를 고르거나, 저장소 이름과 토큰을 넣으면 됩니다.
 
 ## 되는 것
 
+- 볼트 여러 개: 저장소 하나가 볼트 하나입니다. 목록 맨 위의 볼트 단추로 오가고 더합니다. 펴 둔 목록·마지막에 보던 문서·초안은 볼트마다 따로 기억합니다
+- GitHub로 로그인(아래 '로그인 켜기'를 한 곳에 올렸을 때): 토큰을 만들어 붙이지 않고 단추 하나로 들어옵니다
 - 폴더 그대로의 목록: `X.md`는 `X/` 폴더의 대문 페이지, 하위 페이지 순서는 윗 페이지의 링크 순서
 - 원문 편집(파일 전체·섹션 하나), 표 편집(칸을 바로 고치기, 행·열 넣고 빼기, 엑셀에서 붙여 넣기), 체크박스
 - 목록에서 새 페이지·이름 바꾸기·옮기기·삭제·순서 바꾸기. 그 페이지로 가던 `[[링크]]`는 같은 커밋에서 함께 고칩니다
@@ -18,15 +20,40 @@ GitHub 저장소의 마크다운 폴더를 브라우저에서 읽고 고치는 �
 
 ## 쓰는 법
 
+**토큰으로(서버 없이)**
+
 1. 이 폴더를 아무 정적 호스팅(GitHub Pages 등)에 올리거나, 로컬에서 `python3 -m http.server`로 엽니다.
-2. 첫 화면에 저장소(`주인/이름`)와 토큰을 넣습니다.
+2. 첫 화면의 '토큰으로 직접 연결'에 저장소(`주인/이름`)와 토큰을 넣습니다.
    - 토큰은 [Fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)으로 만듭니다. Repository access에 노트 저장소 하나만 고르고 Permissions › Contents를 Read and write로 줍니다.
    - 공개 저장소를 읽기만 할 때는 토큰 없이 됩니다.
 3. '더 보기'에서 가지, 노트 폴더(저장소의 일부만 볼 때), 저널 폴더, 그림 폴더를 정할 수 있습니다. 비우면 알아서 찾습니다.
 
+**GitHub로 로그인**
+
+로그인이 켜진 곳에서는 첫 화면에 'GitHub로 로그인' 단추가 뜹니다. 누르고, 볼트로 쓸 저장소를 고르면 끝입니다. 저장소를 더 열어 주려면 볼트 단추 › 볼트 더하기 › 저장소 고르기.
+
+## 로그인 켜기
+
+GitHub는 로그인의 마지막 단계(코드 ↔ 토큰 교환)를 브라우저에서 직접 하지 못하게 막습니다. 그래서 그 한 단계만 하는 작은 함수가 `api/[a].js`에 있습니다. 이 함수는 토큰을 받은 즉시 브라우저로 돌려주고 어디에도 두지 않으며, 글은 그 뒤로 브라우저에서 GitHub로 바로 오갑니다.
+
+1. 이 저장소를 [Vercel](https://vercel.com)에 올립니다(설정 없이 그대로 — 정적 파일과 `api/`의 함수 하나). 주소를 `https://<앱 주소>`라 합시다.
+2. [GitHub App을 만듭니다](https://github.com/settings/apps/new):
+   - Homepage URL: `https://<앱 주소>`
+   - Callback URL: `https://<앱 주소>/api/callback`
+   - **Request user authorization (OAuth) during installation** 켜기
+   - Webhook › Active 끄기
+   - Repository permissions › **Contents: Read and write** (Metadata는 저절로 Read-only)
+   - 다른 사람도 쓰게 하려면 Where can this GitHub App be installed? › Any account
+3. 만든 뒤 그 화면에서 **Generate a new client secret**을 누르고, Vercel 프로젝트의 환경 변수에 셋을 넣고 다시 배포합니다:
+   - `GITHUB_CLIENT_ID` — App의 Client ID
+   - `GITHUB_CLIENT_SECRET` — 방금 만든 secret
+   - `GITHUB_APP_SLUG` — App 주소의 이름(`github.com/apps/<여기>`)
+
+GitHub App의 토큰은 사용자가 '저장소 고르기'에서 고른 저장소에만 닿습니다. 토큰은 8시간짜리이고 앱이 알아서 새로 받습니다.
+
 ## 토큰은 어디에 있나
 
-토큰과 설정은 그 기기 브라우저의 localStorage에만 있습니다. 이 앱에는 서버가 없어서 토큰이 GitHub 말고 다른 곳으로 가지 않습니다(페이지의 CSP가 `api.github.com`·`raw.githubusercontent.com` 밖으로 나가는 요청을 막습니다). 그래도 남과 같이 쓰는 기기에서는 쓰지 말고, 토큰은 저장소 하나에만 권한을 주세요. ⋮ › 연결 설정 › 연결 끊기로 기기에서 지웁니다.
+토큰(로그인으로 받은 것이든 직접 넣은 것이든)과 설정은 그 기기 브라우저의 localStorage에만 있습니다. 토큰은 GitHub 말고 다른 곳으로 가지 않습니다(페이지의 CSP가 제 주소와 `api.github.com`·`raw.githubusercontent.com` 밖으로 나가는 요청을 막습니다). 로그인을 켠 곳에서는 만료된 토큰을 새로 받을 때만 갱신 토큰이 제 주소의 `api/refresh`를 거쳐 GitHub로 갑니다. 그래도 남의 컴퓨터에서는 다 쓴 뒤 볼트 단추 › 로그아웃(또는 볼트 설정 › 이 볼트 빼기)을 눌러 지우세요.
 
 ## 커밋
 
@@ -46,7 +73,8 @@ localStorage.setItem("mdv:cfg", JSON.stringify({ repo: "dev/notes", token: "x", 
 
 | 파일 | 하는 일 |
 | --- | --- |
-| `js/gh.js` | 연결 설정, GitHub에서 폴더 읽기, 편집 API(파일·목록·그림), 고친 문서 기록(`apiLog`) |
+| `api/[a].js` | GitHub 로그인 창구(선택): 로그인·저장소 고르기로 보내고, 코드를 토큰으로 바꿔 브라우저에 돌려줍니다 |
+| `js/gh.js` | 로그인·볼트 목록, 볼트 설정, GitHub에서 폴더 읽기, 편집 API(파일·목록·그림), 고친 문서 기록(`apiLog`) |
 | `sw.js` | 앱 파일을 기기에 두는 서비스 워커(온라인이면 늘 새 파일, 못 받으면 둔 것). 글·그림은 다루지 않습니다 |
 | `js/md.js` | 마크다운 그리기, 제목·불릿 접기 |
 | `js/nav.js` | 목록, 달력·저널·최근 고친 문서, 백링크, 페이지 열기 |

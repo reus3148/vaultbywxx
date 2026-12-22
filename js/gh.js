@@ -4,9 +4,41 @@
 "use strict";
 const $ = s => document.querySelector(s), enc = encodeURIComponent;
 
-const CFG_KEY = "mdv:cfg";
-const cfgLoad = () => { try { const c = JSON.parse(localStorage.getItem(CFG_KEY) || "null"); return c && typeof c.repo === "string" ? c : null; } catch (e) { return null; } };
+const CFG_KEY = "mdv:cfg", AUTH_KEY = "mdv:auth", VAULTS_KEY = "mdv:vaults";
+const jget = k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } };
+const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+// GitHub 로그인에서 돌아온 길: 토큰은 주소의 # 뒤에 실려 온다(서버 기록에 남지 않는다). 읽고 바로 주소에서 지운다
+let AUTHERR = "";
+(() => {
+  const m = /^#(auth|autherr)=(.+)$/.exec(location.hash); if (!m) return;
+  history.replaceState(null, "", location.pathname);
+  if (m[1] === "autherr") { try { AUTHERR = decodeURIComponent(m[2]); } catch (e) { AUTHERR = "?"; } return; }
+  try { const t = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[2].replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)))); if (t && typeof t.token === "string") jset(AUTH_KEY, t); } catch (e) {}
+})();
+let AUTH = jget(AUTH_KEY); if (!(AUTH && typeof AUTH.token === "string")) AUTH = null;
+const cfgLoad = () => { const c = jget(CFG_KEY); return c && typeof c.repo === "string" ? c : null; };
 const CFG = cfgLoad();
+const TOKEN = () => (CFG && CFG.token) || (AUTH && AUTH.token) || "";   // 볼트에 따로 넣은 토큰이 있으면 그것, 없으면 로그인 토큰
+
+// ---- 볼트: 저장소(와 그 안의 노트 폴더) 하나. 여럿을 적어 두고 오간다 ----
+const vid = c => c.repo + (c.root ? ":" + c.root : "");
+const vaults = () => { const v = jget(VAULTS_KEY); return Array.isArray(v) ? v.filter(c => c && typeof c.repo === "string") : []; };
+const STATE_RE = /^(mdv:(saved$|ops$|draft:|imgdel$|log:|tree$)|vault:)/;   // 볼트마다 따로인 기기 상태(초안·펴 둔 목록·받아 둔 기록)
+function stateTake() { const o = {}; try { for (const k of Object.keys(localStorage)) if (STATE_RE.test(k)) { o[k] = localStorage.getItem(k); localStorage.removeItem(k); } } catch (e) {} return o; }
+function vaultSave(c) { const v = vaults(), i = v.findIndex(x => vid(x) === vid(c)); if (i >= 0) v[i] = c; else v.push(c); jset(VAULTS_KEY, v); }
+function vaultDrop(c) { jset(VAULTS_KEY, vaults().filter(x => vid(x) !== vid(c))); try { localStorage.removeItem("mdv:st:" + vid(c)); } catch (e) {} }
+function vaultOpen(c) {   // 지금 볼트의 기기 상태를 치워 두고, 고른 볼트의 것을 꺼낸 뒤 다시 연다
+  const cur = cfgLoad();
+  if (!cur || vid(cur) !== vid(c)) {
+    const st = stateTake();
+    if (cur && !jset("mdv:st:" + vid(cur), st)) { delete st["mdv:tree"]; jset("mdv:st:" + vid(cur), st); }
+    const back = jget("mdv:st:" + vid(c)) || {};
+    try { for (const k in back) localStorage.setItem(k, back[k]); localStorage.removeItem("mdv:st:" + vid(c)); } catch (e) {}
+  }
+  vaultSave(c); jset(CFG_KEY, c);
+  history.replaceState(null, "", location.pathname); location.reload();
+}
+if (CFG && !vaults().some(x => vid(x) === vid(CFG))) vaultSave(CFG);
 const trimSl = s => String(s || "").trim().replace(/^\/+|\/+$/g, "");
 
 // 다른 스크립트가 읽는 값들(예전에는 빌드가 페이지에 박아 넣었다)
@@ -17,10 +49,28 @@ const IMGS = new Map();   // 그림 이름 → { sha, path }
 const IMG_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
 const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", avif: "image/avif", bmp: "image/bmp" };
 
+const API0 = "https://api.github.com";
+const ghHead = (tok, h) => ({ Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(tok ? { Authorization: "Bearer " + tok } : {}), ...(h || {}) });
+let REFRESHING = null;
+function authRefresh() {   // 로그인 토큰은 8시간짜리다. 함께 받은 갱신 토큰으로 새로 받는다(다른 탭이 먼저 받았으면 그것을 쓴다)
+  if (!(AUTH && AUTH.refresh)) return Promise.resolve(false);
+  const other = () => { const s = jget(AUTH_KEY); if (s && s.token && s.token !== AUTH.token) { AUTH = s; return true; } return false; };
+  if (other()) return Promise.resolve(true);
+  return REFRESHING || (REFRESHING = fetch("api/refresh", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: AUTH.refresh }) })
+    .then(r => r.ok ? r.json() : null).then(t => { if (!(t && t.token)) return other(); AUTH = t; jset(AUTH_KEY, t); return true; }, () => other()).finally(() => { REFRESHING = null; }));
+}
+async function ghFetch(u, init = {}, login) {   // login: 볼트의 토큰이 아니라 로그인 토큰으로(저장소 목록을 읽을 때)
+  const own = !login && !!(CFG && CFG.token), tok = () => login ? (AUTH && AUTH.token) || "" : TOKEN();
+  if (!own && AUTH && AUTH.exp && AUTH.exp - 120 < Date.now() / 1000) await authRefresh();
+  const go = () => fetch(u, { cache: "no-store", ...init, headers: ghHead(tok(), init.headers) });
+  let r = await go();
+  if (r.status === 401 && !own && await authRefresh()) r = await go();
+  return r;
+}
 const GH = {
-  api: (CFG && CFG.api) || "https://api.github.com",
+  api: (CFG && CFG.api) || API0,
   repo: p => GH.api + "/repos/" + CFG.repo + (p ? "/" + p : ""),
-  f: (u, init = {}) => fetch(u, { cache: "no-store", ...init, headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(CFG.token ? { Authorization: "Bearer " + CFG.token } : {}), ...(init.headers || {}) } }),
+  f: (u, init) => ghFetch(u, init),
   contents: p => GH.repo("contents/" + p.split("/").map(enc).join("/")),
   git: (p, init) => GH.f(GH.repo("git/" + p), init),
   raw: p => "https://raw.githubusercontent.com/" + CFG.repo + "/" + (HEAD || BRANCH) + "/" + p.split("/").map(enc).join("/"),
@@ -32,7 +82,7 @@ async function blobGet(sha, path, kind) {
   const c = await store(), key = "/b/" + sha;
   if (c) { const hit = await c.match(key); if (hit) return kind === "blob" ? hit.blob() : hit.text(); }
   let r;
-  if (CFG.token || GH.api !== "https://api.github.com") r = await GH.f(GH.repo("git/blobs/" + sha), { headers: { Accept: "application/vnd.github.raw+json" }, cache: "default" });
+  if (TOKEN() || GH.api !== API0) r = await GH.f(GH.repo("git/blobs/" + sha), { headers: { Accept: "application/vnd.github.raw+json" }, cache: "default" });
   else r = await fetch(GH.raw(path));   // 토큰 없이 여는 공개 저장소: API 횟수 제한(시간당 60번)을 피해 원문 주소로 받는다
   if (!r.ok) throw new Error("blob " + r.status);
   const ext = (path.split(".").pop() || "").toLowerCase(), b = await r.blob();
@@ -128,8 +178,8 @@ const okPath = p => okSeg(p) && /\.md$/.test(p) && (!ROOT || p.startsWith(ROOT +
 const okNode = p => typeof p === "string" && okPath(p + ".md") && !(JOURNAL && (p === JOURNAL || p.startsWith(JOURNAL + "/")));
 const toB64 = text => { const b = te.encode(text); let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
 const fromB64 = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, "")), c => c.charCodeAt(0)));
-const NOTOKEN = "토큰이 없어 읽기만 돼요. ⋮ › 연결 설정에서 토큰을 넣어 주세요.";
-const denied = r => r.status === 401 ? "토큰이 만료됐거나 틀려요. ⋮ › 연결 설정에서 다시 넣어 주세요." : r.status === 403 || r.status === 404 ? "토큰에 이 저장소를 고칠 권한이 없어요(Contents: Read and write)." : null;
+const NOTOKEN = "읽기만 되는 볼트예요. 고치려면 GitHub로 로그인하거나 볼트 설정에서 토큰을 넣어 주세요.";
+const denied = r => r.status === 401 ? "로그인이 만료됐거나 토큰이 틀려요. 새로 고쳐 다시 로그인해 주세요." : r.status === 403 || r.status === 404 ? "이 저장소를 고칠 권한이 없어요(Contents: Read and write)." : null;
 
 async function apiFile(method, q, body) {
   if (method === "GET") {
@@ -325,37 +375,130 @@ async function apiFetch(u, init = {}) {
   return send({ error: "not found" }, 404);
 }
 
-// ---- 연결 설정 화면 ----
-function setup(msg) {
-  const el = $("#setup"), c = cfgLoad() || {};
-  el.hidden = false; document.body.classList.add("setup-on");
+// ---- 로그인 창구(api/…)가 있는지: 없으면(GitHub Pages 같은 정적 호스팅) 토큰으로만 연결한다 ----
+let BACK = null;
+async function backend() {
+  if (BACK) return BACK;
+  try { const c = JSON.parse(sessionStorage.getItem("mdv:back") || "null"); if (c) return BACK = c; } catch (e) {}
+  try { const r = await fetch("api/auth", { cache: "no-store" }); const j = r.ok && /json/.test(r.headers.get("content-type") || "") ? await r.json() : null; BACK = j && j.ok ? j : { ok: false }; }
+  catch (e) { return { ok: false }; }   // 인터넷이 없을 때는 굳히지 않는다
+  try { sessionStorage.setItem("mdv:back", JSON.stringify(BACK)); } catch (e) {}
+  return BACK;
+}
+// 로그인한 사람이 이 앱에 열어 준 저장소들(최근에 고친 것부터). 로그인이 끊겼으면 null
+async function ghRepos() {
+  const api = (BACK && BACK.api) || API0, out = [];
+  let r = await ghFetch(api + "/user/installations?per_page=100", {}, true);
+  if (r.status === 401) return null;
+  if (r.ok) {
+    for (const ins of (await r.json()).installations || []) for (let p = 1; p <= 5; p++) {
+      const x = await ghFetch(api + "/user/installations/" + ins.id + "/repositories?per_page=100&page=" + p, {}, true); if (!x.ok) break;
+      const rs = (await x.json()).repositories || []; out.push(...rs); if (rs.length < 100) break;
+    }
+  } else {   // GitHub App의 토큰이 아닐 때(OAuth 앱): 내 저장소 목록
+    r = await ghFetch(api + "/user/repos?per_page=100&sort=pushed", {}, true); if (r.status === 401) return null;
+    if (r.ok) out.push(...await r.json());
+  }
+  return out.map(x => ({ repo: x.full_name, priv: !!x.private, at: x.pushed_at || "" })).sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+}
+const escT = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+const newVault = repo => ({ ...(vaults().find(v => v.repo === repo) || { repo }), ...(BACK && BACK.api ? { api: BACK.api } : {}) });
+
+// ---- 볼트 고르기 · 볼트 설정 화면 ----
+// mode "pick": 로그인하고 저장소를 고른다(없으면 토큰으로 직접). "edit": 지금 볼트의 설정
+async function setup(msg, mode) {
+  const el = $("#setup"), cur = cfgLoad();
+  mode = mode || (msg && cur && cur.token ? "edit" : "pick");
+  const c = mode === "edit" && cur ? cur : {};
+  el.hidden = false; el.dataset.mode = mode; document.body.classList.add("setup-on");
   const f = el.querySelector("form");
   f.repo.value = c.repo || ""; f.token.value = c.token || ""; f.branch.value = c.branch || ""; f.root.value = c.root || "";
   f.journal.value = c.journal != null ? c.journal : ""; f.attach.value = c.attach || "";
+  f.token.placeholder = AUTH ? "로그인되어 있으면 비워 둬요" : "github_pat_… (공개 저장소를 읽기만 할 때는 비워 둠)";
   $("#setupMsg").textContent = msg || ""; $("#setupMsg").hidden = !msg;
-  $("#setupOff").hidden = !c.repo; $("#setupBack").hidden = !(c.repo && DATA.length);
-  if (!c.repo) f.repo.focus();
+  $("#setupOff").hidden = !(mode === "edit" && cur); $("#setupBack").hidden = !(cur && DATA.length);
+  $("#setupManual").open = mode === "edit";
+  $("#setupManual > summary").textContent = mode === "edit" ? "이 볼트 설정" : "토큰으로 직접 연결";
+  $("#setupAuth").hidden = $("#setupPick").hidden = true;
+  if (mode === "edit") return;
+  const b = await backend();
+  if (AUTH) { $("#setupPick").hidden = false; $("#installLink").hidden = !(b.ok && b.slug); return drawRepos(); }
+  if (b.ok) $("#setupAuth").hidden = false;
+  else { $("#setupManual").open = true; if (!cur) f.repo.focus(); }
 }
-function wipeLocal(all) {   // 저장소가 바뀌면 앞 저장소의 초안·펴 둔 목록이 섞이지 않게 지운다
-  try { for (const k of Object.keys(localStorage)) if (/^(mdv:(saved$|ops$|draft:|imgdel$|log:)|vault:)/.test(k) || (all && k === CFG_KEY)) localStorage.removeItem(k); } catch (e) {}
+async function drawRepos() {
+  const box = $("#repoList"), cur = cfgLoad();
+  box.innerHTML = '<p class="hint">저장소를 불러오는 중…</p>';
+  let rs; try { rs = await ghRepos(); } catch (e) { box.innerHTML = '<p class="hint">GitHub에 닿지 못했어요. 인터넷 연결을 확인해 주세요.</p>'; return; }
+  if (rs === null) { AUTH = null; try { localStorage.removeItem(AUTH_KEY); } catch (e) {} return setup("로그인이 만료됐어요. 다시 로그인해 주세요.", "pick"); }
+  if (!rs.length) { box.innerHTML = '<p class="hint">아직 열어 준 저장소가 없어요. 아래 <b>저장소 고르기</b>에서 볼트로 쓸 저장소를 골라 주세요.</p>'; return; }
+  if (rs.length === 1 && !cur && !vaults().length) return vaultOpen(newVault(rs[0].repo));   // 고를 것이 하나뿐이면 바로 연다
+  box.innerHTML = rs.map(r => { const [o, n] = r.repo.split("/"), on = cur && cur.repo === r.repo;
+    return `<button type="button" class="${on ? "vrow on" : "vrow"}" data-repo="${escT(r.repo)}"><b>${escT(n)}</b><small>${escT(o)}</small>${r.priv ? LOCK : ""}</button>`; }).join("");
+}
+function wipeLocal(all) {   // 지금 볼트의 기기 상태(초안·펴 둔 목록)를 지운다. all이면 받아 둔 글·그림까지
+  stateTake();
   if (all) try { caches.delete("mdv-blob"); caches.delete("mdv-up"); } catch (e) {}
 }
+function logout() {   // 로그인 토큰과, 그 토큰으로 열던 볼트·받아 둔 글을 이 기기에서 지운다
+  const cur = cfgLoad();
+  try {
+    for (const v of vaults()) if (!v.token) vaultDrop(v);
+    localStorage.removeItem(AUTH_KEY); sessionStorage.removeItem("mdv:back");
+    if (cur && !cur.token) { wipeLocal(true); localStorage.removeItem(CFG_KEY); const next = vaults()[0]; if (next) return vaultOpen(next); }
+  } catch (e) {}
+  history.replaceState(null, "", location.pathname); location.reload();
+}
+
+// ---- 목록 맨 위의 볼트 단추: 볼트를 오가고, 더하고, 설정한다 ----
+let INSTALL = null;
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); INSTALL = e; });
+function vaultMenu(open) {
+  const pop = $("#vaultPop"), btn = $("#vaultBtn"), cur = cfgLoad();
+  pop.hidden = !open; btn.setAttribute("aria-expanded", String(!!open));
+  if (!open) return;
+  const row = v => { const [o, n] = v.repo.split("/"), on = cur && vid(cur) === vid(v);
+    return `<button type="button" class="${on ? "vrow on" : "vrow"}" data-vault="${escT(vid(v))}"><b>${escT(n + (v.root ? " / " + v.root : ""))}</b><small>${escT(o)}</small></button>`; };
+  pop.innerHTML = vaults().map(row).join("") + '<hr>' +
+    '<button type="button" class="vrow act" data-vact="add">＋ 볼트 더하기</button>' +
+    '<button type="button" class="vrow act" data-vact="edit">이 볼트 설정</button>' +
+    (INSTALL ? '<button type="button" class="vrow act" data-vact="install">앱으로 설치</button>' : "") +
+    (AUTH ? '<button type="button" class="vrow act" data-vact="logout">로그아웃</button>' : "");
+}
+
 addEventListener("DOMContentLoaded", () => {
   const el = $("#setup"), f = el.querySelector("form");
   f.addEventListener("submit", e => {
     e.preventDefault();
     let repo = f.repo.value.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "").split("/").slice(0, 2).join("/");
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { $("#setupMsg").textContent = "저장소는 '주인/이름' 꼴로 적어 주세요. 예: octocat/notes"; $("#setupMsg").hidden = false; return; }
-    const old = cfgLoad() || {}, next = { repo, token: f.token.value.trim(), branch: f.branch.value.trim(), root: trimSl(f.root.value), attach: trimSl(f.attach.value) };
+    const old = el.dataset.mode === "edit" ? cfgLoad() : null, next = { repo, token: f.token.value.trim(), branch: f.branch.value.trim(), root: trimSl(f.root.value), attach: trimSl(f.attach.value) };
     if (f.journal.value.trim()) next.journal = trimSl(f.journal.value);
-    if (old.api) next.api = old.api;
-    if (old.repo !== next.repo || (old.root || "") !== next.root) wipeLocal(false);
-    localStorage.setItem(CFG_KEY, JSON.stringify(next));
-    history.replaceState(null, "", location.pathname);
-    location.reload();
+    const api = (old && old.api) || (BACK && BACK.api); if (api) next.api = api;
+    if (old && vid(old) !== vid(next)) { vaultDrop(old); wipeLocal(false); localStorage.removeItem(CFG_KEY); }   // 이 볼트의 저장소·폴더를 바꿨다: 다른 볼트가 된다
+    vaultOpen(next);
   });
-  $("#setupOff").onclick = () => { if (confirm("이 기기에서 연결을 끊을까요? 토큰과 기기에 받아 둔 글이 지워져요. 저장소는 그대로예요.")) { wipeLocal(true); location.reload(); } };
+  $("#setupOff").onclick = () => {
+    const cur = cfgLoad(); if (!cur || !confirm("이 볼트를 이 기기의 목록에서 뺄까요? 기기에 둔 초안과 설정이 지워져요. 저장소는 그대로예요.")) return;
+    vaultDrop(cur); const rest = vaults(); wipeLocal(!rest.length); localStorage.removeItem(CFG_KEY);
+    if (rest.length) vaultOpen(rest[0]); else location.reload();
+  };
   $("#setupBack").onclick = () => { el.hidden = true; document.body.classList.remove("setup-on"); };
+  $("#repoList").addEventListener("click", e => { const b = e.target.closest("[data-repo]"); if (b) vaultOpen(newVault(b.dataset.repo)); });
+  $("#logoutBtn").onclick = () => { if (confirm("로그아웃할까요? 이 기기에 받아 둔 글과 볼트 목록이 지워져요. 저장소는 그대로예요.")) logout(); };
+  $("#vaultBtn").onclick = () => vaultMenu($("#vaultPop").hidden);
+  $("#vaultPop").addEventListener("click", e => {
+    const v = e.target.closest("[data-vault]"), a = e.target.closest("[data-vact]");
+    if (v) { const cur = cfgLoad(), to = vaults().find(x => vid(x) === v.dataset.vault); vaultMenu(false); if (to && !(cur && vid(cur) === vid(to))) vaultOpen(to); return; }
+    if (!a) return;
+    vaultMenu(false);
+    const side = $("#side"); if (side.classList.contains("open") && !matchMedia("(min-width: 1024px)").matches) $("#sideBtn").click();
+    if (a.dataset.vact === "add") setup("", "pick");
+    else if (a.dataset.vact === "edit") setup("", "edit");
+    else if (a.dataset.vact === "install" && INSTALL) { INSTALL.prompt(); INSTALL = null; }
+    else if (a.dataset.vact === "logout") $("#logoutBtn").onclick();
+  });
   // 앱 파일을 기기에 두어 인터넷이 없어도 열린다(글은 지난번에 받은 것으로, 읽기만)
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});
   boot();
@@ -363,17 +506,20 @@ addEventListener("DOMContentLoaded", () => {
 
 const SCRIPTS = ["md", "nav", "find", "edit", "table", "complete", "tree", "menu", "img", "boot"];
 const loadScripts = () => SCRIPTS.reduce((p, n) => p.then(() => new Promise((ok, no) => { const s = document.createElement("script"); s.src = "js/" + n + ".js?v=" + APPV; s.onload = ok; s.onerror = no; document.body.appendChild(s); })), Promise.resolve());
-const APPV = "3";
+const APPV = "4";
 
 async function boot() {
+  if (AUTHERR) return setup("GitHub 로그인이 끝나지 않았어요: " + AUTHERR, "pick");
   if (!CFG) return setup();
-  ROOT = trimSl(CFG.root); READONLY = !CFG.token;
+  ROOT = trimSl(CFG.root); READONLY = !TOKEN();
+  $("#vaultName").textContent = CFG.repo.split("/")[1] + (ROOT ? " / " + ROOT : ""); $("#vaultHead").hidden = false;
+  const viaLogin = !CFG.token && !!AUTH;
   const body = $("#noteBody"); body.innerHTML = '<p class="wait">불러오는 중…</p>';
   let entries = null;
   try {
     const r = await GH.f(GH.repo(""));
-    if (r.status === 401) return setup("토큰이 틀리거나 만료됐어요.");
-    if (r.status === 404) return setup(CFG.token ? "저장소를 찾지 못했어요. 이름이 맞는지, 토큰의 Repository access에 이 저장소가 들어 있는지 확인해 주세요." : "저장소를 찾지 못했어요. 비공개 저장소면 토큰이 있어야 해요.");
+    if (r.status === 401) { if (viaLogin) { AUTH = null; try { localStorage.removeItem(AUTH_KEY); } catch (e) {} return setup("로그인이 만료됐어요. 다시 로그인해 주세요.", "pick"); } return setup("토큰이 틀리거나 만료됐어요."); }
+    if (r.status === 404) return setup(viaLogin ? "'" + CFG.repo + "'를 열 권한이 없어요. 아래 '저장소 고르기'에서 이 저장소를 더해 주세요." : CFG.token ? "저장소를 찾지 못했어요. 이름이 맞는지, 토큰의 Repository access에 이 저장소가 들어 있는지 확인해 주세요." : "저장소를 찾지 못했어요. 비공개 저장소면 로그인하거나 토큰이 있어야 해요.", viaLogin ? "pick" : undefined);
     if (r.status === 403) return setup("GitHub가 요청을 막았어요(횟수 제한일 수 있어요). 토큰을 넣거나 잠시 뒤에 다시 해 주세요.");
     if (!r.ok) throw new Error("repo " + r.status);
     const repo = await r.json();

@@ -383,7 +383,8 @@ body.nojournal #todayBtn { display: none; }
 body.setup-on { overflow: hidden; }
 /* ---- 연결 설정 ---- */
 .setup { position: fixed; inset: 0; z-index: 200; overflow: auto; background: var(--bg, #f2f4f7); display: grid; place-items: start center; padding: 8vh 18px 40px; }
-.setup form { width: min(480px, 100%); display: grid; gap: 14px; }
+.setup .sbox { width: min(480px, 100%); display: grid; gap: 16px; }
+.setup form { display: grid; gap: 14px; }
 .setup h1 { margin: 0; font-size: 26px; letter-spacing: -.02em; }
 .setup p { margin: 0; line-height: 1.6; opacity: .8; }
 .setup p.hint { font-size: 13.5px; }
@@ -392,6 +393,7 @@ body.setup-on { overflow: hidden; }
 .setup input { font: inherit; font-weight: 400; padding: 10px 12px; border: 1px solid rgba(128,128,128,.4); border-radius: 10px; background: transparent; color: inherit; min-width: 0; }
 .setup input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .setup details { display: grid; gap: 14px; }
+.setup #setupManual > form { margin-top: 4px; }
 .setup details[open] summary { margin-bottom: 14px; }
 .setup details label { margin-bottom: 14px; }
 .setup summary { cursor: pointer; font-size: 14px; opacity: .8; }
@@ -409,3 +411,32 @@ body.setup-on { overflow: hidden; }
 .tree .rec ul .row { font-size: 14px; min-height: 30px; }
 .tree .rec .row em { flex: none; font: 500 11.5px/1 var(--sans); font-style: normal; font-variant-numeric: tabular-nums; color: var(--muted); }
 .tree .rec small { display: block; padding: 4px 8px 4px 28px; font: 500 12.5px/1.4 var(--sans); color: var(--muted); }
+
+/* ---- GitHub 로그인 · 볼트 고르기 ---- */
+.setup h2 { margin: 6px 0 0; font-size: 15px; }
+.setup .go.gh { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 13px 18px; border-radius: 12px; background: #1f2328; color: #fff; text-decoration: none; font-size: 16px; }
+.setup .go.gh svg { width: 22px; height: 22px; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .setup .go.gh { background: #f0f3f6; color: #1f2328; } }
+.setup #setupPick { display: grid; gap: 10px; }
+.setup #setupPick[hidden], .setup #setupAuth[hidden] { display: none; }
+.setup .vlist { display: grid; gap: 4px; max-height: 46vh; overflow: auto; }
+.setup #setupPick .hint { display: flex; gap: 16px; align-items: center; }
+.setup .lnk { margin-left: auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; opacity: .8; }
+.vrow { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 9px 12px; border: 1px solid transparent; border-radius: 10px; background: none; color: inherit; font: 500 14.5px/1.35 var(--sans); text-align: left; cursor: pointer; }
+.vrow:hover { background: var(--hover); }
+.vrow b { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.vrow small { color: var(--muted); font-size: 12.5px; }
+.vrow svg { flex: none; align-self: center; width: 13px; height: 13px; margin-left: auto; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.vrow.on { background: var(--accent-soft); color: var(--accent); }
+.vrow.act { color: var(--muted); font-size: 13.5px; }
+.setup .vrow { border-color: var(--rule); }
+.vhead { margin: 0 0 8px; }
+.vhead[hidden] { display: none; }
+.vhead > button { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: 700 15px/1.3 var(--sans); text-align: left; cursor: pointer; }
+.vhead > button:hover, .vhead > button[aria-expanded="true"] { background: var(--hover); }
+.vhead > button b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vhead > button svg { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.vpop { display: grid; gap: 2px; margin: 4px 0 10px; padding: 6px; border: 1px solid var(--rule); border-radius: 12px; background: var(--panel); }
+.vpop[hidden] { display: none; }
+.vpop hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--rule); }
+.vpop .vrow { padding: 7px 10px; }

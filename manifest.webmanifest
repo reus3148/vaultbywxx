@@ -1,5 +1,9 @@
 {
+  "id": "mdvault",
   "name": "mdvault",
+  "description": "GitHub 저장소의 마크다운 폴더를 볼트처럼 읽고 고치는 앱",
+  "lang": "ko",
+  "categories": ["productivity", "utilities"],
   "short_name": "mdvault",
   "start_url": ".",
   "scope": ".",

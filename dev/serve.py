@@ -2,10 +2,11 @@
 
     python3 dev/serve.py [포트=8787] [bare 저장소 경로=/tmp/mdvault-dev.git]
 
-브라우저 콘솔에서:
+'GitHub로 로그인'을 누르면 가짜 로그인이 되고 저장소 dev/notes · dev/second가 보인다(둘째는 <경로>-second.git에 생긴다).
+토큰으로 붙어 보려면 브라우저 콘솔에서:
     localStorage.setItem("mdv:cfg", JSON.stringify({repo: "dev/notes", token: "x", api: location.origin + "/__gh"}))
 """
-import base64, json, os, subprocess, sys, tempfile, urllib.parse
+import base64, json, os, subprocess, sys, tempfile, threading, urllib.parse
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -15,8 +16,21 @@ BR = "main"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "dev", "GIT_AUTHOR_EMAIL": "dev@example.com", "GIT_COMMITTER_NAME": "dev", "GIT_COMMITTER_EMAIL": "dev@example.com"}
 
 
+_tl = threading.local()   # 요청마다 고른 저장소
+
+
+def gd():
+    return getattr(_tl, "d", GITDIR)
+
+
+def use(name):
+    _tl.d = GITDIR if name == "notes" else (GITDIR[:-4] if GITDIR.endswith(".git") else GITDIR) + "-" + name + ".git"
+    if not os.path.isdir(_tl.d):
+        subprocess.run(["git", "init", "-q", "--bare", "-b", BR, _tl.d], check=True)
+
+
 def git(*a, inp=None, env=None, check=True):
-    r = subprocess.run(["git", "--git-dir", GITDIR, "-c", "core.quotepath=off", *a], input=inp, capture_output=True, env=env or ENV)
+    r = subprocess.run(["git", "--git-dir", gd(), "-c", "core.quotepath=off", *a], input=inp, capture_output=True, env=env or ENV)
     if check and r.returncode:
         raise RuntimeError(r.stderr.decode())
     return r.stdout
@@ -27,7 +41,7 @@ if not os.path.isdir(GITDIR):
 
 
 def head():
-    r = subprocess.run(["git", "--git-dir", GITDIR, "rev-parse", "-q", "--verify", "refs/heads/" + BR], capture_output=True)
+    r = subprocess.run(["git", "--git-dir", gd(), "rev-parse", "-q", "--verify", "refs/heads/" + BR], capture_output=True)
     return r.stdout.decode().strip() or None
 
 
@@ -100,8 +114,15 @@ class H(SimpleHTTPRequestHandler):
     def api(self, method):
         u = urllib.parse.urlsplit(self.path)
         parts = u.path.split("/")[2:]  # repos, o, r, ...
+        if parts[:2] == ["user", "installations"]:   # 로그인한 사람이 앱에 열어 준 저장소
+            if not self.headers.get("Authorization"):
+                return self.out({"message": "Requires authentication"}, 401)
+            if len(parts) == 2:
+                return self.out({"installations": [{"id": 1}]})
+            return self.out({"repositories": [{"full_name": "dev/notes", "private": True, "pushed_at": "2026-12-22T00:00:00Z"}, {"full_name": "dev/second", "private": False, "pushed_at": "2026-12-01T00:00:00Z"}]})
         if len(parts) < 3 or parts[0] != "repos":
             return self.out({"message": "Not Found"}, 404)
+        use(parts[2])
         rest = [urllib.parse.unquote(x) for x in parts[3:]]
         body = {}
         n = int(self.headers.get("Content-Length") or 0)
@@ -183,6 +204,14 @@ class H(SimpleHTTPRequestHandler):
                 return self.api(method)
             except Exception as e:  # noqa
                 return self.out({"message": str(e)}, 500)
+        path = self.path.split("?")[0]
+        if path == "/api/auth":   # 로그인 창구 흉내(진짜는 api/[a].js)
+            return self.out({"ok": True, "slug": "dev", "api": "/__gh"})
+        if path in ("/api/login", "/api/install"):
+            self.send_response(302)
+            self.send_header("Location", "/" if path == "/api/install" else "/#auth=" + base64.urlsafe_b64encode(json.dumps({"token": "dev"}).encode()).decode().rstrip("="))
+            self.end_headers()
+            return
         if method == "GET":
             return super().do_GET()
         self.send_error(405)

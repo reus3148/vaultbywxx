@@ -121,13 +121,13 @@ function fold(root, editable) {
   });
 }
 
-let SHUT = new Set(); try { SHUT = new Set(JSON.parse(localStorage.getItem("kmle:shut") || "[]")); } catch (e) {}
+let SHUT = new Set(); try { SHUT = new Set(JSON.parse(localStorage.getItem("vault:shut") || "[]")); } catch (e) {}
 function shut(li, on, quiet) {
   li.classList.toggle("shut", on); const b = li.querySelector(":scope > .bt");
   if (b) { b.setAttribute("aria-expanded", String(!on)); b.setAttribute("aria-label", on ? "펴기" : "접기"); }
   if (quiet || !li._key) return;
   on ? SHUT.add(li._key) : SHUT.delete(li._key);
-  try { localStorage.setItem("kmle:shut", JSON.stringify([...SHUT].slice(-2000))); } catch (e) {}
+  try { localStorage.setItem("vault:shut", JSON.stringify([...SHUT].slice(-2000))); } catch (e) {}
 }
 
 function unfold(el) {

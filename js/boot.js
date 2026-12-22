@@ -8,4 +8,4 @@ else {   // 빈 저장소(또는 md가 없는 폴더)
 }
 (typeof requestIdleCallback === "function" ? requestIdleCallback : fn => setTimeout(fn, 600))(() => wikiAll());
 
-$("#swConn").addEventListener("click", () => { more(false); setup(); });
+$("#swConn").addEventListener("click", () => { more(false); setup("", "edit"); });
