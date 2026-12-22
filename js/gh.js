@@ -259,6 +259,47 @@ async function apiImg(method, q, body) {
   return send({ name });
 }
 
+// ---- 그 달에 고친 문서: 커밋 기록에서 읽는다 ----
+// 날마다(이 기기의 시간대) 그날 첫 커밋의 부모 ↔ 마지막 커밋을 한 번 견주어 바뀐 md와 더한 줄을 모은다.
+// 이 앱이 만든 커밋('편집: 경로'·'만듦: 경로')이 건드린 파일에는 app 표시와 그 시각을 단다(저널의 링크는 이것만 단다).
+const APP_MSG = /(?:^|\s)(?:편집|만듦): (.+)$/;
+async function apiLog(m) {
+  const [y, mo] = m.split("-").map(Number), tz = -new Date(y, mo - 1, 15).getTimezoneOffset() * 60e3, iso = t => new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
+  const since = iso(Date.UTC(y, mo - 1, 1) - tz), until = iso(Date.UTC(y, mo, 1) - tz - 1000);
+  let all = [], partial = false;
+  for (let page = 1; ; page++) {
+    if (page > 20) { partial = true; break; }   // 한 달 2000개까지
+    const r = await GH.f(GH.repo("commits") + "?sha=" + enc(BRANCH) + "&since=" + since + "&until=" + until + "&per_page=100&page=" + page);
+    if (r.status === 409 || r.status === 404) break;   // 빈 저장소
+    if (!r.ok) throw new Error("log " + r.status);
+    const j = await r.json(); all = all.concat(j);
+    if (j.length < 100) break;
+  }
+  all.reverse();   // 옛 것부터
+  const runs = new Map();
+  for (const c of all) {
+    const t = Date.parse(c.commit.committer.date), day = iso(t + tz).slice(0, 10);
+    let R = runs.get(day); if (!R) runs.set(day, R = { base: (c.parents[0] && c.parents[0].sha) || c.sha, head: c.sha, app: new Map() });
+    R.head = c.sha;
+    const am = APP_MSG.exec(c.commit.message.split("\n")[0]); if (am) R.app.set(am[1] + ".md", t);
+  }
+  const days = {}, list = [...runs];
+  for (let i = 0; i < list.length; i += 6) await Promise.all(list.slice(i, i + 6).map(async ([day, R]) => {
+    if (R.base === R.head) return;
+    const r = await GH.f(GH.repo("compare/" + R.base + "..." + R.head)); if (!r.ok) { partial = true; return; }
+    const j = await r.json(), files = [];
+    if ((j.files || []).length >= 300) partial = true;
+    for (const f of j.files || []) {
+      if (f.status === "removed" || !okPath(f.filename) || (JOURNAL && f.filename.startsWith(JOURNAL + "/"))) continue;
+      const F = { f: f.filename, add: [], t: R.app.get(f.filename) || 0 }; if (F.t) F.app = 1;
+      for (const l of (f.patch || "").split("\n")) if (l[0] === "+" && l.slice(1).trim() && F.add.length < 600) F.add.push(l.slice(1).trim().slice(0, 300));
+      files.push(F);
+    }
+    if (files.length) days[day] = { files: files.sort((a, b) => b.t - a.t) };
+  }));
+  return partial ? { days, partial: true } : { days };
+}
+
 // 화면 코드는 예전처럼 "/api/…"를 부른다
 async function apiFetch(u, init = {}) {
   const url = new URL(u, location.href), method = (init.method || "GET").toUpperCase();
@@ -284,7 +325,7 @@ function setup(msg) {
   if (!c.repo) f.repo.focus();
 }
 function wipeLocal(all) {   // 저장소가 바뀌면 앞 저장소의 초안·펴 둔 목록이 섞이지 않게 지운다
-  try { for (const k of Object.keys(localStorage)) if (/^(mdv:(saved$|ops$|draft:|imgdel$)|vault:)/.test(k) || (all && k === CFG_KEY)) localStorage.removeItem(k); } catch (e) {}
+  try { for (const k of Object.keys(localStorage)) if (/^(mdv:(saved$|ops$|draft:|imgdel$|log:)|vault:)/.test(k) || (all && k === CFG_KEY)) localStorage.removeItem(k); } catch (e) {}
   if (all) try { caches.delete("mdv-blob"); caches.delete("mdv-up"); } catch (e) {}
 }
 addEventListener("DOMContentLoaded", () => {
@@ -303,6 +344,8 @@ addEventListener("DOMContentLoaded", () => {
   });
   $("#setupOff").onclick = () => { if (confirm("이 기기에서 연결을 끊을까요? 토큰과 기기에 받아 둔 글이 지워져요. 저장소는 그대로예요.")) { wipeLocal(true); location.reload(); } };
   $("#setupBack").onclick = () => { el.hidden = true; document.body.classList.remove("setup-on"); };
+  // 앱 파일을 기기에 두어 인터넷이 없어도 열린다(글은 지난번에 받은 것으로, 읽기만)
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});
   boot();
 });
 

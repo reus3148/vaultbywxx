@@ -400,3 +400,12 @@ body.setup-on { overflow: hidden; }
 .setup .row .del { margin-left: auto; color: #c62828; }
 .setup a { color: var(--accent); }
 .setup[hidden] { display: none; }
+
+/* ---- 최근 고친 문서(달력 아래) ---- */
+.tree .rec { margin-top: 6px; }
+.tree .rec > .row { color: var(--muted); font-size: 13px; font-weight: 600; min-height: 28px; }
+.tree .rec.open > .row .car { transform: rotate(90deg); }
+.tree .rec ul { padding-left: 14px; }
+.tree .rec ul .row { font-size: 14px; min-height: 30px; }
+.tree .rec .row em { flex: none; font: 500 11.5px/1 var(--sans); font-style: normal; font-variant-numeric: tabular-nums; color: var(--muted); }
+.tree .rec small { display: block; padding: 4px 8px 4px 28px; font: 500 12.5px/1.4 var(--sans); color: var(--muted); }

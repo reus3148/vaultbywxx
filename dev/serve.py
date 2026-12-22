@@ -64,7 +64,18 @@ def commit(tree, parents, msg):
 
 def cinfo(sha):
     tree, parents, date, msg = git("show", "-s", "--format=%T%n%P%n%cI%n%B", sha).decode().split("\n", 3)
-    return {"sha": sha, "commit": {"message": msg.rstrip("\n"), "tree": {"sha": tree}}, "tree": {"sha": tree}, "parents": [{"sha": p} for p in parents.split()], "committer": {"date": date}}
+    return {"sha": sha, "commit": {"message": msg.rstrip("\n"), "tree": {"sha": tree}, "committer": {"date": date}}, "tree": {"sha": tree}, "parents": [{"sha": p} for p in parents.split()], "committer": {"date": date}}
+
+
+def compare(base, head_):
+    mb = git("merge-base", base, head_).decode().strip()
+    files = []
+    recs = git("diff", "--name-status", "-z", "--no-renames", mb, head_).decode().split("\0")
+    for st, path in zip(recs[0::2], recs[1::2]):
+        patch = git("diff", "--no-renames", mb, head_, "--", path).decode("utf-8", "replace")
+        at = patch.find("\n@@")
+        files.append({"filename": path, "status": {"A": "added", "D": "removed"}.get(st, "modified"), "patch": patch[at + 1:] if at >= 0 else ""})
+    return {"files": files}
 
 
 class H(SimpleHTTPRequestHandler):
@@ -101,6 +112,20 @@ class H(SimpleHTTPRequestHandler):
         h = head()
         if not rest:
             return self.out({"default_branch": BR, "permissions": {"push": True}, "size": 1 if h else 0})
+        if rest[0] == "commits" and method == "GET" and len(rest) == 1:   # 목록: since·until·page
+            if not h:
+                return self.out({"message": "Git Repository is empty."}, 409)
+            q = urllib.parse.parse_qs(u.query)
+            a = ["rev-list", h]
+            for k in ("since", "until"):
+                if q.get(k):
+                    a.append("--" + k + "=" + q[k][0])
+            shas = git(*a).decode().split()
+            n, pg = int((q.get("per_page") or ["30"])[0]), int((q.get("page") or ["1"])[0])
+            return self.out([cinfo(x) for x in shas[(pg - 1) * n:pg * n]])
+        if rest[0] == "compare" and method == "GET":
+            b, _, hd = "/".join(rest[1:]).partition("...")
+            return self.out(compare(b, hd))
         if rest[0] == "commits" and method == "GET":
             return self.out(cinfo(h)) if h else self.out({"message": "Git Repository is empty."}, 409)
         if rest[0] == "contents":

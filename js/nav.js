@@ -1,4 +1,4 @@
-// 통합 폴더·파일 트리(1파일 = 1페이지), 노션식 사이드바, Logseq식 오늘 저널·백링크, PK 시간표 달력, 위키 지연 로딩
+// 통합 폴더·파일 트리(1파일 = 1페이지), 노션식 사이드바, 오늘 저널·백링크, 고친 문서 달력, 글 늦게 받기
 const plain = s => String(s ?? "").replace(/\\\|/g, "|").replace(/!\[\[[^\]]*\]\]/g, "").replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, "$1").replace(/\[([^\]]+)\]\(https?:[^)\s]+\)/g, "$1").replace(/\*\*|==|`/g, "").replace(/<br\s*\/?>/gi, " ");
 const nk = s => plain(s).replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 const EDITABLE = f => !READONLY && !!f;
@@ -21,6 +21,7 @@ async function getFile(path) {
 async function putFile(path, text, sha) {
   let r = null, j = {};
   try { r = await apiFetch("/api/file", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ path, text, sha }) }); j = await r.json(); } catch (e) {}
+  if (r && r.ok) logTouch();   // 방금 고친 문서가 '최근 고친 문서'에 바로 들게 이번 달 기록을 다시 받는다
   return { r, j };
 }
 const savedAll = () => { try { return JSON.parse(localStorage.getItem("mdv:saved") || "{}"); } catch (e) { return {}; } };
@@ -391,14 +392,59 @@ addEventListener("keydown", e => {
   }
 });
 
-// ---- Logseq식 오늘 저널 & PK 시간표 달력 (#dayV) ----
+// ---- 달력: 그날 고친 문서와 저널 (#dayV) ----
 const CAL_LO = "2000-01", LOG = {};
 let CALM = kday().slice(0, 7), CALDAY = "";
 function calStep(m, k) { const [y, n] = m.split("-").map(Number), d = new Date(Date.UTC(y, n - 1 + k, 1)); return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0"); }
 function retree() { const t = $("#side").scrollTop; tree(); $("#side").scrollTop = t; }
 
 const LOGPART = new Set();   // 일부만 받은 달(서버가 partial로 알린다): 기기에 굳히지 않고, 달 이름을 누르면 다시 받는다
-function calLoad(m) { LOG[m] = {}; }   // 달력은 저널이 있는 날만 표시한다
+// 그 달에 고친 문서(커밋 기록). 지난 달은 기기에 둔 것을 쓰고, 이번 달은 열 때마다 받되 1분이 지나거나 글을 저장하면 뒤에서 다시 받는다
+const LOGAT = {};
+let LOGAGAIN = false;
+function logTouch() { const m = kday().slice(0, 7); if (LOGAT[m] === -1) { LOGAGAIN = true; return; } LOGAT[m] = 0; calLoad(m); }
+function calLoad(m, again) {
+  const now = kday().slice(0, 7), key = "mdv:log:" + m, have = LOG[m] && typeof LOG[m] === "object";
+  const stale = m === now && have && Date.now() - (LOGAT[m] || 0) > 60e3;
+  if (LOG[m] === "wait" || LOGAT[m] === -1 || (LOG[m] && !again && !stale)) return;
+  if (m > now) { LOG[m] = {}; return; }   // 앞날에는 기록이 없다(저널만 본다)
+  if (again) try { localStorage.removeItem(key); } catch (e) {}
+  else if (m < now) try { const c = JSON.parse(localStorage.getItem(key)); if (c) { LOG[m] = c; return; } } catch (e) {}
+  if (!have) LOG[m] = "wait";   // 다시 받는 동안에는 받아 둔 것을 그대로 보인다
+  LOGAT[m] = -1;
+  apiLog(m).then(j => {
+    LOG[m] = j.days || {};
+    j.partial ? LOGPART.add(m) : LOGPART.delete(m);
+    if (!j.partial) try { localStorage.setItem(key, JSON.stringify(LOG[m])); } catch (e) {}
+  }, () => {   // 못 받았으면(인터넷이 없을 때) 지난번에 받아 둔 것을 보이고 다시 받기 단추를 띄운다
+    if (have) return;
+    try { const c = JSON.parse(localStorage.getItem(key)); if (c) { LOG[m] = c; LOGPART.add(m); return; } } catch (e) {}
+    LOG[m] = "err";
+  }).then(() => {
+    LOGAT[m] = Date.now();
+    if (LOGAGAIN && m === now) { LOGAGAIN = false; logTouch(); }
+    if ($("#tree .cal")) retree();
+    if (!$("#dayV").hidden && CALDAY.startsWith(m)) dayOpen(true);
+    if (JOURNAL && cur && cur.root && cur.root.journal && /^\d{4}-\d{2}-\d{2}$/.test(cur.t) && cur.t.startsWith(m)) {
+      if (cur.virt && !(FILES[cur.f] || "").trim()) {
+        const ls = jlinks(cur.t).map(x => x.line + "\n").join("");
+        if (ls) { FILES[cur.f] = ls; redraw(cur); }
+      } else if (!cur.virt) jfill(cur.t, cur);
+    }
+  });
+}
+// 최근에 고친 문서: 이번 달(모자라면 지난달) 기록에서 새 것부터
+function recentDocs(max) {
+  const now = kday().slice(0, 7), out = [], seen = new Set();
+  for (const m of [now, calStep(now, -1)]) {
+    const days = LOG[m]; if (!days || typeof days !== "object") { if (m === now || out.length < max) calLoad(m); if (m === now) return LOG[m] === "err" ? [] : null; break; }
+    for (const day of Object.keys(days).sort().reverse()) for (const F of days[day].files) {
+      const d = BY_F.get(F.f.replace(/\.md$/, "")); if (!d || seen.has(d)) continue;
+      seen.add(d); out.push({ d, day }); if (out.length >= max) return out;
+    }
+  }
+  return out;
+}
 
 const calKey = x => plain(x).replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "").replace(/^[QA]:\s*/, "").replace(/\s+/g, "").slice(0, 200);
 function calItems(D) {
@@ -437,7 +483,8 @@ const jfile = day => JOURNAL + "/" + day, jdoc = day => BY_F.get(jfile(day));
 let JBUSY = false;
 function jlinks(day) {
   const days = LOG[day.slice(0, 7)];
-  const hits = days && typeof days === "object" && days[day] ? calItems(days[day]).filter(r => r.d && !r.gone && !(r.d.root && r.d.root.journal)) : [];
+  // 저널에는 이 앱에서 고친 문서만 단다(다른 곳에서 한꺼번에 고친 커밋이 저널을 채우지 않게)
+  const hits = days && typeof days === "object" && days[day] ? calItems({ files: days[day].files.filter(F => F.app) }).filter(r => r.d && !r.gone && !(r.d.root && r.d.root.journal)) : [];
   return hits.map(r => {
     const h = r.p ? r.p.split(" › ").pop() : "", target = slugOf(r.d);
     const key = "[[" + target + (h ? "#" + h + "|" : target !== r.t ? "|" : "");
@@ -493,18 +540,19 @@ function cday() {
   const day = CALDAY; if (!day) return "";
   const [y, m, dd] = day.split("-").map(Number), w = "일월화수목금토"[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()];
   const days = LOG[day.slice(0, 7)], pk = null, jd = jdoc(day);
-  let h = `<div class="cday"><div class="cdh"><b>${m}월 ${dd}일 ${w}</b><button type="button" data-jday="${day}">${jd && !jd.virt ? "저널 열기" : "저널 쓰기"}</button><button type="button" class="ic" data-dayx title="닫기" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>`;
+  let h = `<div class="cday"><div class="cdh"><b>${m}월 ${dd}일 ${w}</b>${JOURNAL && !(READONLY && !(jd && !jd.virt)) ? `<button type="button" data-jday="${day}">${jd && !jd.virt ? "저널 열기" : "저널 쓰기"}</button>` : ""}<button type="button" class="ic" data-dayx title="닫기" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>`;
   if (pk) h += `<small>PK · ${escH(pk.d.t)}</small>` + pk.rows.map(r => `<a class="cr" href="${hrefOf(pk.d)}"><i>${escH(r.l)}</i><span>${r.v.map(escH).join("<br>")}</span></a>`).join("");
   CITEMS = days && typeof days === "object" && days[day] ? calItems(days[day]) : [];
-  if (CITEMS.length) h += "<small>공부한 것</small>" + CITEMS.map((r, k) => `<a class="cr" href="#" data-ci="${k}"><span>${escH(r.gone ? r.t + " (그 뒤 고친 줄)" : [r.t, r.p].filter(Boolean).join(" › "))}</span><em>+${r.n}</em></a>`).join("");
+  if (CITEMS.length) h += "<small>고친 문서</small>" + CITEMS.map((r, k) => `<a class="cr" href="#" data-ci="${k}"><span>${escH(r.gone ? r.t + " (그 뒤 고친 줄)" : [r.t, r.p].filter(Boolean).join(" › "))}</span><em>+${r.n}</em></a>`).join("");
   else if (days === "wait") h += "<small>불러오는 중…</small>";
-  else if (!(jd && !jd.virt)) h += "<small>이 날은 저널이 없어요</small>";
+  else if (days === "err") h += "<small>기록을 받지 못했어요</small>";
+  else if (!(jd && !jd.virt)) h += "<small>이 날은 기록이 없어요</small>";
   return h + "</div>";
 }
 function dayOpen(on) {
   if (!on) { DV.hidden = true; return; }
   DV.innerHTML = cday(); DV.hidden = false;
-  const b = DV.querySelector("[data-jday]"); if (b) b.focus({ preventScroll: true });
+  const b = DV.querySelector("[data-jday], [data-dayx]"); if (b) b.focus({ preventScroll: true });
 }
 DV.addEventListener("click", e => {
   if (e.target === DV || e.target.closest("[data-dayx]")) { dayOpen(false); return; }
@@ -522,7 +570,7 @@ function cal() {
   let g = "일월화수목금토".split("").map(w => `<i>${w}</i>`).join("") + '<span style="visibility:hidden"></span>'.repeat(first), n = 0;
   for (let k = 1; k <= len; k++) {
     const day = CALM + "-" + String(k).padStart(2, "0");
-    const jd = jdoc(day), jn = !!(jd && !jd.virt), on = jn, pk = false;
+    const jd = jdoc(day), jn = !!(jd && !jd.virt), on = !!(ok && days[day]), pk = false;
     if (on) n++;
     const c = [day === td && "td", cur && cur.f === jfile(day) && "cur", jn && "jn", pk && "pk", !on && "nolog"].filter(Boolean).join(" ");
     g += `<a href="#${enc(day)}" class="${c}" data-day="${day}"><b>${k}</b></a>`;
@@ -531,9 +579,19 @@ function cal() {
   const CH = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
   return `<div class="${days === "wait" ? "cal wait" : "cal"}"><div class="ch"><b>${y}년 ${m}월</b>` +
     (bad ? `<button type="button" class="re" data-calre title="다시 받기" aria-label="기록 다시 받기">${CH("M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5")}</button>` : "") +
-    `<button type="button" class="${cur && cur.f === jfile(td) ? "now on" : "now"}" data-today="${td}">오늘</button>` +
+    (JOURNAL || CALM !== now ? `<button type="button" class="${JOURNAL && cur && cur.f === jfile(td) ? "now on" : "now"}" data-today="${td}">오늘</button>` : "") +
     `<button type="button" data-cal="-1" aria-label="이전 달"${CALM <= CAL_LO ? " disabled" : ""}>${CH("m14.5 6-6 6 6 6")}</button>` +
     `<button type="button" data-cal="1" aria-label="다음 달"${CALM >= hi ? " disabled" : ""}>${CH("m9.5 6 6 6-6 6")}</button></div><div class="cg">${g}</div></div>`;
+}
+
+// ---- 최근에 고친 문서(달력 아래, 접고 펴는 한 묶음) ----
+let RECOPEN = true; try { RECOPEN = localStorage.getItem("vault:recent") !== "0"; } catch (e) {}
+function recent() {
+  const R = RECOPEN ? recentDocs(8) : [];
+  const md = day => +day.slice(5, 7) + "/" + +day.slice(8);
+  return `<div class="${RECOPEN ? "rec open" : "rec"}"><button type="button" class="row" data-rec aria-expanded="${RECOPEN}"><i class="tw">${CAR}</i><span>최근 고친 문서</span></button>` +
+    (!RECOPEN ? "" : R === null ? "<small>불러오는 중…</small>" : !R.length ? "<small>아직 없어요</small>" :
+      "<ul>" + R.map(r => `<li><a class="row" href="${hrefOf(r.d)}" data-recf="${escH(r.d.f)}">${PAD}<span>${escH(r.d.t)}</span><em>${md(r.day)}</em></a></li>`).join("") + "</ul>") + "</div>";
 }
 
 // ---- 노션식 폴더·파일 사이드바 트리 ----
@@ -590,7 +648,7 @@ function tree() {
   const td = kday(), isToday = cur.f === jfile(td);
   const topRows =
     `<li class="g"><button type="button" class="row srch" data-find>${SRCH_IC}<span>검색</span></button></li>` +
-    (JOURNAL ? `<li class="calw">${cal()}</li>` : "") +
+    `<li class="calw">${cal()}${recent()}</li>` +
     (READONLY ? "" : `<li class="g"><button type="button" class="row srch" data-newtop><svg class="tic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>새 페이지</span></button></li>`);
 
   const renderNode = (d, topCls) => {
@@ -647,8 +705,10 @@ $("#tree").addEventListener("click", e => {
   if (e.target.closest("[data-find]")) { if (!WIDE.matches) side(false); findOpen(true); return; }
   if (e.target.closest("[data-newtop]")) { if (!WIDE.matches) side(false); newPage(null); return; }
   const td = e.target.closest("[data-today]");
-  if (td) { e.preventDefault(); CALM = kday().slice(0, 7); retree(); openJournal(td.dataset.today); return; }   // '오늘' = 이번 달로 돌아와 오늘 저널을 연다
+  if (td) { e.preventDefault(); CALM = kday().slice(0, 7); retree(); if (JOURNAL) openJournal(td.dataset.today); return; }   // '오늘' = 이번 달로 돌아와 오늘 저널을 연다
   if (e.target.closest("[data-calre]")) { calLoad(CALM, true); retree(); return; }
+  if (e.target.closest("[data-rec]")) { RECOPEN = !RECOPEN; try { localStorage.setItem("vault:recent", RECOPEN ? "1" : "0"); } catch (e) {} retree(); return; }
+  if (e.target.closest("a[data-recf]")) { if (!WIDE.matches) side(false); return; }
   const k = e.target.closest("[data-cal]");
   if (k) { CALM = calStep(CALM, +k.dataset.cal); retree(); return; }
   const dy = e.target.closest("[data-day]");
