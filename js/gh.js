@@ -101,6 +101,13 @@ async function blobGet(sha, path, kind) {
   return kind === "blob" ? body : body.text();
 }
 const ghText = f => blobGet(WIKI.files[f], f + ".md", "text");
+const blobKeep = async (sha, text) => { const c = await store(); if (c) try { await c.put("/b/" + sha, new Response(text, { headers: { "Content-Type": "text/plain; charset=utf-8" } })); } catch (e) {} };   // 글을 기기에 둔다
+async function gitSha(text) {   // 글의 git blob sha: GitHub가 매길 것과 같다. 구하지 못하면 ""
+  try {
+    const b = te.encode(text), h = te.encode("blob " + b.length + "\0"), a = new Uint8Array(h.length + b.length); a.set(h); a.set(b, h.length);
+    return [...new Uint8Array(await crypto.subtle.digest("SHA-1", a))].map(x => x.toString(16).padStart(2, "0")).join("");
+  } catch (e) { return ""; }
+}
 
 // 글 여러 개를 GraphQL로 묶어 받는다(로그인했거나 토큰이 있을 때): sha → 글.
 // 글마다 요청을 하나씩 보내면 큰 볼트를 처음 열 때 GitHub의 횟수 제한(시간당 5,000번, 분당 900번쯤)에 걸린다.
@@ -128,7 +135,7 @@ async function ghTexts(shas) {
       await Promise.all(b.map(async (s, i) => {
         const x = rep["b" + i]; if (!x || typeof x.text !== "string" || x.isTruncated) return;   // 이진 파일·잘린 글·못 찾은 것: 하나씩 받는 쪽으로
         const t = x.text.replace(/^\uFEFF/, ""); out.set(s, t);
-        if (c) try { await c.put("/b/" + s, new Response(t, { headers: { "Content-Type": "text/plain; charset=utf-8" } })); } catch (e) {}
+        await blobKeep(s, t);
       }));
     }
   };
@@ -253,13 +260,15 @@ async function apiFile(method, q, body) {
   if (r.status === 409 || r.status === 422) {
     // 저장소의 글이 이미 보내려던 글이면 저장된 것이다: 앞서 보낸 저장이 닿았는데 대답만 못 받고(연결 끊김) 다시 보낸 때가 그렇다
     const now = await fileRead(path);
-    if (now.sha && now.text === text) return send({ sha: now.sha });
+    if (now.sha && now.text === text) { fileKept(path, now.sha, text); return send({ sha: now.sha }); }
     return send({ error: "그 사이 다른 곳에서 이 파일이 바뀌었어요. 다시 불러와 고쳐 주세요.", conflict: true }, 409);
   }
   if (!r.ok) return send({ error: denied(r) || "GitHub에 저장하지 못했어요 (" + r.status + ")." }, 502);
   const j = await r.json(); EMPTY_REPO = false;
+  if (j.content && j.content.sha) fileKept(path, j.content.sha, text);
   return send({ sha: j.content && j.content.sha, commit: j.commit && j.commit.sha });
 }
+function fileKept(path, sha, text) { treePatch([[path, sha]]); blobKeep(sha, text); }   // 저장한 글을 기기의 목록과 글에도 적는다
 
 // { moves: [[from, to]] | deletes: [from], writes: [{path, text}] } 또는 { revert: 커밋 sha } 또는 { order, sha, writes }
 // 페이지는 X.md와 X/ 아래 전부다(경로는 .md 없이). 옮긴 파일들과 링크를 고친 글을 커밋 하나로 묶는다(Git Data API). 그 사이 가지가 바뀌었으면 409
@@ -275,9 +284,9 @@ async function apiTree(body) {
   let r = await GH.f(GH.repo("commits/" + enc(BRANCH)));
   if (!r.ok) return gone("head " + r.status);
   const h0 = await r.json(), head = h0.sha, hc = { message: h0.commit.message, tree: h0.commit.tree, parents: h0.parents };
-  if (id && TREETRY && TREETRY.id === id && TREETRY.sha === head) { const t = TREETRY; TREETRY = null; return send({ commit: t.sha, at: t.at }); }
+  if (id && TREETRY && TREETRY.id === id && TREETRY.sha === head) { const t = TREETRY; TREETRY = null; treePatch(t.patch); return send({ commit: t.sha, at: t.at }); }
   if (landed) return send({});
-  let newTree, message;
+  let newTree, message, patch = [];   // patch: 이 커밋이 바꾸는 파일들 [[경로, sha]] — 기기의 목록에도 적는다
   if (revert) {
     if (revert !== head) return send({ error: "그 뒤에 다른 변경이 있어 되돌리지 못했어요.", conflict: true }, 409);
     if (!/^(옮김|이름 바꿈|지움|순서 바꿈): /.test(hc.message) || !hc.parents.length) return bad("되돌릴 수 있는 변경이 아니에요.");
@@ -329,15 +338,17 @@ async function apiTree(body) {
     r = await GH.git("trees", jpost("POST", { base_tree: hc.tree.sha, tree: [...out.values()] }));
     if (!r.ok) return gone(denied(r) || "새 tree " + r.status);
     newTree = (await r.json()).sha;
+    patch = await Promise.all([...out.values()].map(async e => { if (e.content == null) return [e.path, e.sha]; const s2 = await gitSha(e.content); if (s2) blobKeep(s2, e.content); return [e.path, s2]; }));
   }
   r = await GH.git("commits", jpost("POST", { message, tree: newTree, parents: [head] }));
   if (!r.ok) return gone(denied(r) || "새 commit " + r.status);
   const nc = await r.json(), at = Math.floor(Date.parse(nc.committer.date) / 1000);
-  if (id) TREETRY = { id, sha: nc.sha, at };
+  if (id) TREETRY = { id, sha: nc.sha, at, patch };
   r = await GH.git("refs/heads/" + BRANCH.split("/").map(enc).join("/"), jpost("PATCH", { sha: nc.sha, force: false }));   // 대답이 오지 않으면 여기서 던져져 TREETRY가 남는다
   TREETRY = null;
   if (r.status === 422 || r.status === 409) return send({ error: "그 사이 다른 곳에서 저장소가 바뀌었어요. 다시 해 주세요.", conflict: true }, 409);
   if (!r.ok) return gone("ref 갱신 " + r.status);
+  treePatch(patch);
   return send({ commit: nc.sha, at });
 }
 
@@ -355,7 +366,7 @@ async function apiImg(method, q, body) {
     if (!g.ok) return send({ error: "GitHub에서 읽지 못했어요 (" + g.status + ")." }, 502);
     const r = await GH.f(GH.contents(attachPath(name)), { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "그림 지움: " + name, sha: (await g.json()).sha, branch: BRANCH }) });
     if (!r.ok) return send({ error: "GitHub에서 지우지 못했어요 (" + r.status + ")." }, 502);
-    IMGS.delete(name);
+    IMGS.delete(name); treePatch([[attachPath(name), null]]);
     return send({ name });
   }
   const { name, data } = body || {};
@@ -365,7 +376,7 @@ async function apiImg(method, q, body) {
   if (r.status === 409 || r.status === 422) return send({ error: "같은 이름의 그림이 있어요.", exists: true }, 409);
   if (!r.ok) return send({ error: denied(r) || "GitHub에 올리지 못했어요 (" + r.status + ")." }, 502);
   const j = await r.json(); EMPTY_REPO = false;
-  if (j.content && j.content.sha) IMGS.set(name, { sha: j.content.sha, path: attachPath(name) });
+  if (j.content && j.content.sha) { IMGS.set(name, { sha: j.content.sha, path: attachPath(name) }); treePatch([[attachPath(name), j.content.sha]]); }
   return send({ name });
 }
 
@@ -565,38 +576,84 @@ addEventListener("DOMContentLoaded", () => {
 });
 
 const SCRIPTS = ["md", "nav", "find", "edit", "table", "complete", "tree", "menu", "img", "boot"];
-const loadScripts = () => SCRIPTS.reduce((p, n) => p.then(() => new Promise((ok, no) => { const s = document.createElement("script"); s.src = "js/" + n + ".js?v=" + APPV; s.onload = ok; s.onerror = no; document.body.appendChild(s); })), Promise.resolve());
-const APPV = "8";
+const scriptSrc = n => "js/" + n + ".js?v=" + APPV;
+// 앱 파일은 나란히 받고, 실행은 적힌 순서대로 한다(async = false)
+const loadScripts = () => Promise.all(SCRIPTS.map(n => new Promise((ok, no) => { const s = document.createElement("script"); s.src = scriptSrc(n); s.async = false; s.onload = ok; s.onerror = no; document.body.appendChild(s); })));
+const APPV = "9";
+
+// ---- 폴더 목록 ----
+// 받은 목록(글·그림의 경로와 sha)을 기기에 둔다(mdv:tree). 다음에 열 때는 그것으로 먼저 열고(boot), 인터넷이 없을 때도 그것으로 연다.
+// 이 기기에서 저장한 것은 그때그때 여기에도 적는다(treePatch): 그래야 다음에 열 때 방금 고친 글이 옛 모습으로 보이지 않는다
+const treeOf = es => es.filter(e => e.type === "blob" && (/\.md$/i.test(e.path) || IMG_EXT.test(e.path))).map(e => ({ path: e.path, sha: e.sha, type: "blob" }));
+const treeKey = es => es.map(e => e.path + "\n" + e.sha).sort().join("\n");   // 두 목록이 같은지 견줄 글
+function treeCache() {
+  try { const c = JSON.parse(localStorage.getItem("mdv:tree") || "null"); return c && c.repo === CFG.repo && c.root === ROOT && (!CFG.branch || c.branch === CFG.branch) && Array.isArray(c.entries) ? c : null; } catch (e) { return null; }
+}
+function treeKeep(c) { try { localStorage.setItem("mdv:tree", JSON.stringify({ ...c, repo: CFG.repo, root: ROOT })); return true; } catch (e) { return false; } }
+function treePatch(changes) {   // changes = [[경로, sha]]. sha가 null이면 지운 파일, 빈 글이면 모르는 것(그대로 둔다)
+  const c = treeCache(); if (!c) return;
+  const m = new Map(c.entries.map(e => [e.path, e]));
+  for (const [path, sha] of changes) { if (!(/\.md$/i.test(path) || IMG_EXT.test(path))) continue; if (sha) m.set(path, { path, sha, type: "blob" }); else if (sha === null) m.delete(path); }
+  treeKeep({ ...c, head: "", entries: [...m.values()] });
+}
+const reloadFresh = () => { try { sessionStorage.setItem("mdv:boot", "wait"); } catch (e) {} location.reload(); };   // 기기의 목록을 믿지 않고 GitHub의 새 목록으로 다시 연다(되돌린 뒤)
+
+// GitHub에서 저장소와 폴더 목록을 읽는다 → { branch, ro, head, empty, entries }, 열 수 없으면 { setup: [알림, 화면] }. 닿지 못하면 던진다
+async function ghList(guess) {
+  const viaLogin = !CFG.token && !!AUTH, tree = b => GH.git("trees/" + b.split("/").map(enc).join("/") + "?recursive=1");
+  const b0 = CFG.branch || guess || "", [r, t0] = await Promise.all([GH.f(GH.repo("")), b0 ? tree(b0) : null]);   // 가지 이름을 알면(설정·지난번) 둘을 나란히 받는다
+  if (r.status === 401) { if (viaLogin) { AUTH = null; try { localStorage.removeItem(AUTH_KEY); } catch (e) {} return { setup: ["로그인이 만료됐어요. 다시 로그인해 주세요.", "pick"] }; } return { setup: ["토큰이 틀리거나 만료됐어요."] }; }
+  if (r.status === 404) return { setup: [viaLogin ? "'" + CFG.repo + "'를 열 권한이 없어요. 아래 '저장소 고르기'에서 이 저장소를 더해 주세요." : CFG.token ? "저장소를 찾지 못했어요. 이름이 맞는지, 토큰의 Repository access에 이 저장소가 들어 있는지 확인해 주세요." : "저장소를 찾지 못했어요. 비공개 저장소면 로그인하거나 토큰이 있어야 해요.", viaLogin ? "pick" : undefined] };
+  if (r.status === 403) return { setup: ["GitHub가 요청을 막았어요(횟수 제한일 수 있어요). 토큰을 넣거나 잠시 뒤에 다시 해 주세요."] };
+  if (!r.ok) throw new Error("repo " + r.status);
+  const repo = await r.json(), branch = CFG.branch || repo.default_branch || "main", t = t0 && b0 === branch ? t0 : await tree(branch);
+  const out = { branch, ro: !!(repo.permissions && repo.permissions.push === false), head: "", empty: false, entries: [] };
+  if (t.status === 409 || t.status === 404) { if (t.status === 404 && CFG.branch) return { setup: ["'" + branch + "' 가지를 찾지 못했어요."] }; out.empty = t.status === 409 || !repo.size; }
+  else if (!t.ok) throw new Error("tree " + t.status);
+  else { const j = await t.json(); out.entries = j.tree || []; out.head = j.sha || ""; if (j.truncated) console.warn("저장소가 커서 목록 일부만 받았어요."); }
+  return out;
+}
 
 async function boot() {
   if (AUTHERR) return setup("GitHub 로그인이 끝나지 않았어요: " + AUTHERR, "pick");
   if (!CFG) return setup();
   ROOT = trimSl(CFG.root); READONLY = !TOKEN();
   $("#vaultName").textContent = CFG.repo.split("/")[1] + (ROOT ? " / " + ROOT : ""); $("#vaultHead").hidden = false;
-  const viaLogin = !CFG.token && !!AUTH;
   const body = $("#noteBody"); body.innerHTML = '<p class="wait">불러오는 중…</p>';
-  let entries = null;
-  try {
-    const r = await GH.f(GH.repo(""));
-    if (r.status === 401) { if (viaLogin) { AUTH = null; try { localStorage.removeItem(AUTH_KEY); } catch (e) {} return setup("로그인이 만료됐어요. 다시 로그인해 주세요.", "pick"); } return setup("토큰이 틀리거나 만료됐어요."); }
-    if (r.status === 404) return setup(viaLogin ? "'" + CFG.repo + "'를 열 권한이 없어요. 아래 '저장소 고르기'에서 이 저장소를 더해 주세요." : CFG.token ? "저장소를 찾지 못했어요. 이름이 맞는지, 토큰의 Repository access에 이 저장소가 들어 있는지 확인해 주세요." : "저장소를 찾지 못했어요. 비공개 저장소면 로그인하거나 토큰이 있어야 해요.", viaLogin ? "pick" : undefined);
-    if (r.status === 403) return setup("GitHub가 요청을 막았어요(횟수 제한일 수 있어요). 토큰을 넣거나 잠시 뒤에 다시 해 주세요.");
-    if (!r.ok) throw new Error("repo " + r.status);
-    const repo = await r.json();
-    BRANCH = CFG.branch || repo.default_branch || "main";
-    if (repo.permissions && repo.permissions.push === false) READONLY = true;
-    const t = await GH.git("trees/" + BRANCH.split("/").map(enc).join("/") + "?recursive=1");
-    if (t.status === 409 || t.status === 404) { entries = []; EMPTY_REPO = t.status === 409 || !repo.size; if (t.status === 404 && CFG.branch) return setup("'" + BRANCH + "' 가지를 찾지 못했어요."); }
-    else if (!t.ok) throw new Error("tree " + t.status);
-    else { const j = await t.json(); entries = j.tree || []; HEAD = j.sha || ""; if (j.truncated) console.warn("저장소가 커서 목록 일부만 받았어요."); }
-    try { localStorage.setItem("mdv:tree", JSON.stringify({ repo: CFG.repo, root: ROOT, branch: BRANCH, entries: entries.filter(e => e.type === "blob" && (/\.md$/i.test(e.path) || IMG_EXT.test(e.path))).map(e => ({ path: e.path, sha: e.sha, type: "blob" })) })); } catch (e) {}
-  } catch (err) {
-    // 인터넷이 끊겼으면 지난번에 받은 목록으로 연다(읽기만)
-    try { const c = JSON.parse(localStorage.getItem("mdv:tree") || "null"); if (c && c.repo === CFG.repo && c.root === ROOT) { entries = c.entries; BRANCH = c.branch; READONLY = true; } } catch (e) {}
-    if (!entries) { body.innerHTML = '<p class="wait">GitHub에 닿지 못했어요. 인터넷 연결을 확인하고 새로 고쳐 주세요.</p>'; return; }
+  for (const n of SCRIPTS) { const l = document.createElement("link"); l.rel = "preload"; l.as = "script"; l.href = scriptSrc(n); document.head.appendChild(l); }   // 목록을 기다리는 동안 앱 파일을 받아 둔다
+  const use = t => { BRANCH = t.branch; HEAD = t.head || ""; EMPTY_REPO = !!t.empty; READONLY = !TOKEN() || !!t.ro; };
+  const start = async entries => { buildModel(entries); document.body.classList.toggle("ro", READONLY); document.body.classList.toggle("nojournal", !JOURNAL); await loadScripts(); };
+  const keep = (t, at) => treeKeep({ branch: t.branch, ro: t.ro, head: t.head, empty: t.empty, at, entries: treeOf(t.entries) });
+  const c = treeCache(); let how = []; try { how = (sessionStorage.getItem("mdv:boot") || "").split("\n"); sessionStorage.removeItem("mdv:boot"); } catch (e) {}
+
+  if (c && how[0] === "fresh" && String(c.at) === how[1]) {   // 방금 새 목록을 받아 기기에 두고 다시 연 것이다: 그 목록 그대로, 보던 자리로
+    use(c); await start(c.entries);
+    if (how[2]) wikiGet(how[2]).then(() => { if (cur && cur.f === how[2]) scrollTo(0, +how[3] || 0); });
+    return;
   }
-  buildModel(entries);
-  document.body.classList.toggle("ro", READONLY);
-  document.body.classList.toggle("nojournal", !JOURNAL);
-  await loadScripts();
+  if (c && c.entries.length && how[0] !== "wait") {
+    // 지난번 목록으로 먼저 연다(GitHub의 대답을 기다리지 않는다). 새 목록을 받기까지는 읽기만: 낡았을 수 있는 목록을 보고 고치지 않는다.
+    // 새 목록이 같으면 고칠 수 있게 풀고, 다르면 새 목록으로 한 번 다시 연다. 닿지 못하면(인터넷이 없으면) 읽기만으로 남는다
+    BRANCH = c.branch; READONLY = true;
+    const fresh = ghList(c.branch).catch(() => null);
+    await start(c.entries);
+    const t = await fresh;
+    if (!t) return;
+    if (t.setup) return setup(...t.setup);
+    const at = Date.now(), kept = keep(t, at);
+    if (t.branch !== c.branch || treeKey(treeOf(t.entries)) !== treeKey(c.entries)) {
+      try { if (!kept) localStorage.removeItem("mdv:tree"); sessionStorage.setItem("mdv:boot", kept ? ["fresh", at, cur ? cur.f : "", scrollY].join("\n") : "wait"); } catch (e) {}   // 기기에 두지 못했으면 다음부터는 전처럼 기다렸다 연다
+      return location.reload();
+    }
+    for (const e of t.entries) if (e.size != null) BSIZE.set(e.sha, e.size);
+    use(t);
+    if (!READONLY) { document.body.classList.remove("ro"); if (DOCS.length) { retree(); if (cur) redraw(cur); } else showEmpty(); }
+    return;
+  }
+  let t = null; try { t = await ghList(c && c.branch); } catch (e) {}
+  if (t && t.setup) return setup(...t.setup);
+  if (t) { use(t); keep(t, Date.now()); }
+  else if (c) { BRANCH = c.branch; READONLY = true; }   // 인터넷이 끊겼으면 지난번에 받은 목록으로 연다(읽기만)
+  else { body.innerHTML = '<p class="wait">GitHub에 닿지 못했어요. 인터넷 연결을 확인하고 새로 고쳐 주세요.</p>'; return; }
+  await start((t || c).entries);
 }

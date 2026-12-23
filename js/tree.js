@@ -52,7 +52,7 @@ async function tqRun() {
       TQDEAD = true; TQ.length = 0;
       try { for (const k in job.ui) job.ui[k] == null ? localStorage.removeItem(k) : localStorage.setItem(k, job.ui[k]); } catch (e) {}
       bStat((res && res.error || "저장하지 못했어요.") + " 저장되지 않은 변경을 되돌립니다.", true, true);
-      setTimeout(() => location.reload(), 2600);
+      setTimeout(reloadFresh, 2600);
       return;
     }
     TQ.shift();
@@ -144,7 +144,7 @@ function undoBtn(text, commit, snap, backF) {
     if (!r2 || !r2.ok) { bStat((j2 && j2.error) || "되돌리지 못했어요.", true); return; }
     try { for (const k in snap) snap[k] == null ? localStorage.removeItem(k) : localStorage.setItem(k, snap[k]); } catch (e) {}
     if (backF) location.hash = "#" + backF.split("/").map(enc).join("/");
-    location.reload();
+    reloadFresh();
   };
 }
 
