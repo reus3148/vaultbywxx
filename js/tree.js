@@ -19,41 +19,56 @@ function linkFixer(map, removed) {
     return nk ? "[[" + nk + bs : m;
   });
 }
-const LKEY = /(?<!!)\[\[([^\]|#]+)/g;
+const LKEY = new RegExp("\\[\\[" + NOIMG + "([^\\]|#]+)", "gi");   // 이름을 바꾸거나 옮기면 ![[문서]](펼쳐 넣기)의 이름도 고친다. ![[그림.png]]는 건드리지 않는다
 
 // ---- 화면 먼저, 저장은 뒤에서: 동작은 그 자리에서 목록에 반영하고, 커밋은 줄을 세워 하나씩 보낸다.
-// 저장이 실패하면 아직 저장되지 않은 동작을 모두 버리고 새로 고쳐 저장된 데까지로 돌아간다
-const TQ = []; let TQRUN = false, TQDEAD = false;
-const tqSay = () => bStat("저장 중…" + (TQ.length > 1 ? " " + TQ.length : ""), false, true);
+// GitHub가 저장을 거절하면(그 사이 바뀜·권한) 아직 저장되지 않은 동작을 모두 버리고 새로 고쳐 저장된 데까지로 돌아간다.
+// 연결이 끊긴 것(대답이 오지 않음: 동작이 { net: true }를 낸다)은 거절이 아니다: 줄을 그대로 두고 기다렸다가, 이어지면 그 동작부터 차례로 다시 보낸다
+const TQ = []; let TQRUN = false, TQDEAD = false, TQNET = false, TID = 0;   // TQNET = 연결을 기다리는 중, TID = 동작마다 붙이는 번호(gh.js의 apiTree가 다시 보낸 것을 알아본다)
+const tqSay = () => bStat(TQNET ? "연결이 끊겼어요. 이어지면 저장할게요" + (TQ.length > 1 ? " · " + TQ.length + "개" : "") : "저장 중…" + (TQ.length > 1 ? " " + TQ.length : ""), false, true);
+const tqOwn = () => /^(저장 중|연결이 끊겼어요)/.test($("#bStat").textContent);   // 알림에 떠 있는 것이 이 줄의 것인가
+// ms만큼 쉰다. 그 전에 연결이 돌아오거나(online) 탭으로 돌아오면 바로 깬다
+const tqNap = ms => new Promise(res => {
+  const up = () => { clearTimeout(t); removeEventListener("online", up); document.removeEventListener("visibilitychange", vis); res(); }, vis = () => { if (!document.hidden) up(); };
+  const t = setTimeout(up, ms); addEventListener("online", up); document.addEventListener("visibilitychange", vis);
+});
+const isNet = j => !!(j && j.net);
 // 뒤에서 보내는 저장이 다 끝날 때까지 기다린다: GitHub의 원문을 읽어 고치는 곳(편집 창·체크박스·표·저널)은 그 뒤에 읽어야 옛 글·옛 경로를 잡지 않는다
 const tqIdle = () => new Promise(res => { if (typeof tcEnd === "function") tcEnd(); (function w() { TQ.length || TQRUN ? setTimeout(w, 120) : res(); })(); });
 function tqPush(job) { TQ.push(job); tqSay(); if (!TQRUN) tqRun(); }
 async function tqRun() {
   TQRUN = true;
+  let nap = 2000, waited = false;
   while (TQ.length && !TQDEAD) {
     const job = TQ[0]; let res = null;
     try { res = await job.run(); if (res && res.conflict) res = await job.run(); } catch (e) { res = { error: "" }; }   // 그 사이 저장소가 바뀌었으면 한 번 더
+    if (res && res.net) {   // 연결이 끊겼다: 2초부터 30초까지 사이를 늘려 가며 같은 동작을 다시 보낸다
+      TQNET = waited = true; tqSay();
+      await tqNap(nap); nap = Math.min(nap * 2, 30000);
+      continue;
+    }
+    TQNET = false; nap = 2000;
     if (!res || res.error != null) {
       TQDEAD = true; TQ.length = 0;
       try { for (const k in job.ui) job.ui[k] == null ? localStorage.removeItem(k) : localStorage.setItem(k, job.ui[k]); } catch (e) {}
       bStat((res && res.error || "저장하지 못했어요.") + " 저장되지 않은 변경을 되돌립니다.", true, true);
-      setTimeout(() => location.reload(), 2600);
+      setTimeout(reloadFresh, 2600);
       return;
     }
     TQ.shift();
-    if (TQ.length) tqSay(); else if (res.quiet) { if ($("#bStat").textContent.startsWith("저장 중")) $("#bStat").hidden = true; } else if (res.commit) undoBtn(job.done + (res.n ? " · 링크 " + res.n + "곳 고침" : ""), res.commit, res.snap, cur && cur.f); else bStat(job.done, false);
+    if (TQ.length) tqSay(); else if (res.quiet) { if (tqOwn()) waited ? bStat("연결이 이어져 저장했어요") : $("#bStat").hidden = true; } else if (res.commit) undoBtn(job.done + (res.n ? " · 링크 " + res.n + "곳 고침" : ""), res.commit, res.snap, cur && cur.f); else bStat(job.done, false);
   }
   TQRUN = false;
 }
 addEventListener("beforeunload", e => { if (TQ.length && !TQDEAD) { e.preventDefault(); e.returnValue = ""; } });
-const treePost = async body => { let r = null, j = {}; try { r = await apiFetch("/api/tree", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }); j = await r.json(); } catch (e) {} return !r ? { error: "연결을 확인해 주세요." } : r.ok ? j : { error: (j && j.error) || "하지 못했어요.", conflict: r.status === 409 && j && j.conflict }; };
+const treePost = async body => { let r = null, j = {}; try { r = await apiFetch("/api/tree", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }); j = await r.json(); } catch (e) {} return !r ? { error: "연결을 확인해 주세요." } : r.ok ? j : { error: (j && j.error) || "하지 못했어요.", conflict: r.status === 409 && j && j.conflict, net: isNet(j) }; };
 const uiSnap = () => { const o = {}; for (const k of ["vault:tree", KEY]) o[k] = localStorage.getItem(k); return o; };
 const lsSnap = () => { const o = {}; for (const k of ["mdv:saved", "mdv:ops"]) o[k] = localStorage.getItem(k); return o; };
 
 async function treeOp(op, doing, done) {
   if (!$("#edit").hidden) { bStat("편집 창을 먼저 닫아 주세요.", true); return; }
   if (!WALLOK) bStat("준비 중…", false, true);
-  try { await wikiAll(); } catch (e) { bStat("문서를 다 불러오지 못했어요. 다시 해 주세요.", true); return; }   // 위키 본문까지 받아야 이 페이지로 가는 링크를 다 찾는다(처음 한 번)
+  if (!(await wikiAll())) { bStat("문서를 다 불러오지 못했어요. 다시 해 주세요.", true); return; }   // 모든 글을 받아야 이 페이지로 가는 링크를 다 찾는다(처음 한 번). wikiAll은 실패해도 던지지 않고 false를 준다
   const d = BY_F.get(op.from);
   if (!d || TQDEAD || (op.k === "mv" && BY_F.has(op.to))) return;
   const sub = subtree(d), map = new Map(), removed = new Set();
@@ -76,19 +91,34 @@ async function treeOp(op, doing, done) {
   applyOp(op);
   for (const k of [...OPEN]) { if (removed.has(k)) OPEN.delete(k); else if (map.has(k)) { OPEN.delete(k); OPEN.add(map.get(k)); } }
   saveOpen(); INDEX = null; BACKLINKS = null;
-  if (hitCur && op.k === "rm") { let p = d.p; while (p && p.virt && p.p) p = p.p; cur = null; history.replaceState(null, "", hrefOf(p)); show(p); }
+  if (hitCur && op.k === "rm") {   // 보던 페이지를 지웠다: 윗 페이지로 간다. 맨 위 페이지였으면 첫 페이지로, 남은 페이지가 없으면 빈 화면으로
+    let p = d.p; while (p && p.virt && p.p) p = p.p;
+    cur = null; history.replaceState(null, "", p ? hrefOf(p) : location.pathname + location.search); show(p);
+    if (!cur) showEmpty();
+  }
   else if (cur) { history.replaceState(null, "", hrefOf(cur)); try { localStorage.setItem(KEY, slugOf(cur)); } catch (e) {} redraw(cur); retree(); }
   else retree();
 
+  const id = ++TID; let sent = null;   // sent = 보냈지만 대답을 못 받은 요청에 실었던 글들
   tqPush({ done, ui, run: async () => {
-    const writes = [];
-    for (let i = 0; i < srcs.length; i += 6) {   // 고칠 글은 GitHub의 지금 원문에서 다시 고친다(화면의 글은 머리 줄을 뺀 것이다). 경로는 이 동작 직전의 것
-      const got = await Promise.all(srcs.slice(i, i + 6).map(async f => { const { r, j } = await getFile(f + ".md"); return r && r.ok && j.sha ? { f, raw: j.text } : null; }));
-      if (got.some(g => !g)) return { error: "링크를 고칠 문서를 불러오지 못했어요." };
-      for (const g of got) { const t = fixText(g.raw, g.f); if (t !== g.raw) writes.push({ path: (map.get(g.f) || g.f) + ".md", text: t }); }
+    let writes = [], j = null;
+    if (sent) {   // 다시 보내기 전에, 앞서 보낸 것이 닿았는지부터 묻는다(닿았으면 원문이 이미 옮겨져 있어 처음부터 다시 할 수 없다)
+      j = await treePost({ id, landed: 1 });
+      if (j.error != null) return j;
+      if (j.commit) writes = sent; else j = null;
+      sent = null;
     }
-    const j = await treePost(op.k === "rm" ? { deletes: [op.from], writes } : { moves: [[op.from, op.to]], writes });
-    if (j.error != null) return j;
+    if (!j) {
+      for (let i = 0; i < srcs.length; i += 6) {   // 고칠 글은 GitHub의 지금 원문에서 다시 고친다(화면의 글은 머리 줄을 뺀 것이다). 경로는 이 동작 직전의 것
+        const got = await Promise.all(srcs.slice(i, i + 6).map(async f => { const { r, j } = await getFile(f + ".md"); return r && r.ok && j.sha ? { f, raw: j.text } : isNet(j) ? { net: true } : null; }));
+        if (got.some(isNet)) return { net: true };
+        if (got.some(g => !g)) return { error: "링크를 고칠 문서를 불러오지 못했어요." };
+        for (const g of got) { const t = fixText(g.raw, g.f); if (t !== g.raw) writes.push({ path: (map.get(g.f) || g.f) + ".md", text: t }); }
+      }
+      j = await treePost({ id, ...(op.k === "rm" ? { deletes: [op.from] } : { moves: [[op.from, op.to]] }), writes });
+      if (j.net) sent = writes;
+      if (j.error != null) return j;
+    }
     const snap = { ...lsSnap(), ...ui };
     op.at = j.at || Math.floor(Date.now() / 1000);
     try {
@@ -114,7 +144,7 @@ function undoBtn(text, commit, snap, backF) {
     if (!r2 || !r2.ok) { bStat((j2 && j2.error) || "되돌리지 못했어요.", true); return; }
     try { for (const k in snap) snap[k] == null ? localStorage.removeItem(k) : localStorage.setItem(k, snap[k]); } catch (e) {}
     if (backF) location.hash = "#" + backF.split("/").map(enc).join("/");
-    location.reload();
+    reloadFresh();
   };
 }
 
@@ -164,6 +194,7 @@ async function pageOrder(d, x) {
 
   tqPush({ done: "순서를 바꿨어요", ui, run: async () => {
     const { r, j } = await getFile(pf + ".md");
+    if (isNet(j)) return { net: true };   // 다시 보낼 때는 원문을 새로 읽으니, 앞서 보낸 것이 닿아 있었다면 바꿀 것이 없어 그대로 끝난다
     if (!r || !r.ok || !j.sha) return { error: "윗 페이지를 불러오지 못했어요." };
     const text = ordText(j.text, all, sd, sx);
     if (text == null) return { error: "윗 페이지의 글이 달라 순서를 바꿀 수 없어요." };

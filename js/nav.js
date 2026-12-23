@@ -1,5 +1,5 @@
 // 통합 폴더·파일 트리(1파일 = 1페이지), 노션식 사이드바, 오늘 저널·백링크, 고친 문서 달력, 글 늦게 받기
-const plain = s => String(s ?? "").replace(/\\\|/g, "|").replace(/!\[\[[^\]]*\]\]/g, "").replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, "$1").replace(/\[([^\]]+)\]\(https?:[^)\s]+\)/g, "$1").replace(/\*\*|==|`/g, "").replace(/<br\s*\/?>/gi, " ");
+const plain = s => String(s ?? "").replace(/\\\|/g, "|").replace(/!\[\[[^\]]*\]\]/g, "").replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, "$1").replace(/\[([^\]]+)\]\(https?:[^)\s]+\)/g, "$1").replace(/\*\*|==|~~|`/g, "").replace(/<br\s*\/?>/gi, " ");
 const nk = s => plain(s).replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 const EDITABLE = f => !READONLY && !!f;
 const clean = raw => String(raw ?? "").replace(/\r\n/g, "\n");
@@ -40,10 +40,14 @@ const wikiGet = f => FILES[f] != null || !(WIKI && WIKI.files && WIKI.files[f]) 
       return true;
     }, () => { delete WGET[f]; return false; }));
 
+// 모든 글을 받는다: 기기에 둔 글은 꺼내고, 없는 글은 수십 개씩 묶어 받고(gh.js의 ghTexts), 그래도 남은 글은 여덟 개씩 나란히 하나씩 받는다
 const wikiAll = () => WALLOK ? Promise.resolve(true)
-  : (WALL = WALL || (async () => {   // 모든 글을 여덟 개씩 나란히 받는다(받은 적 있는 글은 기기에서 꺼낸다)
-      const todo = Object.keys(WIKI.files).filter(f => FILES[f] == null); let bad = 0;
-      await Promise.all(Array.from({ length: 8 }, async () => { for (let f; (f = todo.pop()) != null;) if (!(await wikiGet(f))) bad++; }));
+  : Date.now() < GHWAIT ? (wikiLater(), Promise.resolve(false))   // GitHub가 쉬라고 한 동안은 보내지 않는다(끝나면 wikiLater가 다시 부른다)
+  : (WALL = WALL || (async () => {
+      const todo = Object.keys(WIKI.files).filter(f => FILES[f] == null), got = await ghTexts(todo.map(f => WIKI.files[f])); let bad = 0;
+      for (const f of todo) { const t = got.get(WIKI.files[f]); if (t != null && FILES[f] == null) FILES[f] = clean(t); }
+      const rest = todo.filter(f => FILES[f] == null);
+      await Promise.all(Array.from({ length: 8 }, async () => { for (let f; (f = rest.pop()) != null;) if (Date.now() < GHWAIT || !(await wikiGet(f))) bad++; }));   // 막혔으면 남은 글은 보내지 않는다
       if (bad) throw new Error("some");
     })().then(() => {
       WALLOK = true;
@@ -52,7 +56,16 @@ const wikiAll = () => WALLOK ? Promise.resolve(true)
       BACKLINKS = null;
       if (cur) renderPageFoot(cur);
       return true;
-    }, () => { WALL = null; return false; }));
+    }, () => { WALL = null; wikiLater(); return false; }));
+
+// GitHub가 횟수 제한으로 막았으면: 알리고, 쉬라고 한 때가 지나면 나머지를 이어 받는다
+let WLATER = 0;
+function wikiLater() {
+  const ms = GHWAIT - Date.now(); if (ms <= 0 || WLATER) return;
+  const say = "GitHub가 요청을 잠시 막았어요. ", mine = () => $("#bStat").textContent.startsWith(say);
+  bStat(say + (ms < 90000 ? Math.ceil(ms / 1000) + "초" : Math.ceil(ms / 60000) + "분") + " 뒤에 나머지 글을 받을게요.", false, true);
+  WLATER = setTimeout(() => { WLATER = 0; wikiAll().then(ok => { if (ok && mine()) bStat("나머지 글을 다 받았어요"); }); }, ms + 300);
+}
 
 // ---- 트리 색인 (DOCS, BY_F) ----
 const OLC = new Map();   // 파일 → { 원문, 개요 }: 목록을 그릴 때마다 다시 읽지 않는다(원문이 바뀌면 다시)
@@ -179,9 +192,11 @@ const GHOSTS = new Map(), GKEY = "\u0001";
 function ghostDoc(name) {
   if (!ghostName(name) || !DOCS.length) return null;
   let g = GHOSTS.get(name);
-  if (!g) GHOSTS.set(name, g = { t: name.split("/").pop(), f: "", key: name, virt: 1, ghost: 1, c: [], p: null });
+  if (!g) GHOSTS.set(name, g = { t: name, f: "", key: name, virt: 1, ghost: 1, c: [], p: null });
   return g;
 }
+// 지금 볼트에서 쓰인 파일 없는 이름들, 많이 쓰인 것부터(#·[[ 자동완성)
+const usedTags = () => [...buildBacklinks()].filter(([k]) => k[0] === GKEY).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).map(([k]) => k.slice(1));
 
 function chainOf(d) {
   const out = [];
@@ -210,7 +225,9 @@ function toggleAllFolds() {
 }
 
 // ---- 백링크 & 하위 페이지 (#pageFoot) ----
-const WL_RE = /(?<!!)\[\[([^\]|#]+)(?:#([^\]|]*))?(?:\|([^\]]*))?\]\]/g;
+// [[문서]]와 ![[문서]](펼쳐 넣기)를 함께 찾는다. ![[그림.png]]는 문서가 아니니 뺀다(NOIMG: [[ 바로 뒤에서, 앞이 ![[이고 이름이 그림 파일이면 맞지 않는다)
+const NOIMG = "(?!(?<=!\\[\\[)[^\\]|#]*\\.(?:png|jpe?g|gif|webp|svg|avif|bmp)\\s*\\\\?(?:[\\]|#]|$))";
+const WL_RE = new RegExp("\\[\\[" + NOIMG + "([^\\]|#]+)(?:#([^\\]|]*))?(?:\\|([^\\]]*))?\\]\\]", "gi");
 
 function buildBacklinks() {
   if (BACKLINKS) return BACKLINKS;
@@ -218,14 +235,16 @@ function buildBacklinks() {
   for (const src of DOCS) {
     if (src.journal) continue;
     const text = FILES[src.f] || "";
-    if (!text || !text.includes("[[")) continue;
+    if (!text || !(text.includes("[[") || text.includes("#"))) continue;
     const lines = text.split("\n"), perTarget = new Map();
+    let fence = false;
     lines.forEach((raw, idx) => {
-      if (!raw.includes("[[")) return;
-      WL_RE.lastIndex = 0;
-      let m;
-      while ((m = WL_RE.exec(raw))) {
-        const key = m[1].trim().replace(/\\$/, "").trim();
+      if (/^\s*(```|~~~)/.test(raw)) fence = !fence;
+      // 그 줄이 가리키는 이름들: [[링크]]와 #태그(둘은 같은 것이다). 코드 블록 안의 #은 태그가 아니다
+      const keys = [];
+      if (raw.includes("[[")) { WL_RE.lastIndex = 0; let m; while ((m = WL_RE.exec(raw))) keys.push(m[1].trim().replace(/\\$/, "").trim()); }
+      if (!fence && !/^\s*(```|~~~)/.test(raw)) keys.push(...tagsIn(raw));
+      for (const key of keys) {
         let tf = BY_F.has(key) ? key : LINKS[key];
         if (!tf || !BY_F.has(tf)) { if (tf || !ghostName(key)) continue; tf = GKEY + key; }   // 파일 없는 이름도 모은다(태그 페이지)
         if (tf === src.f) continue;
@@ -303,7 +322,7 @@ function renderPageFoot(d) {
 
   foot.innerHTML = html;
   foot.hidden = !html;
-  goMark(foot);
+  goMark(foot); mathRun(foot);
 }
 
 $("#pageFoot").addEventListener("click", e => {
@@ -342,7 +361,7 @@ function show(to) {
   }
 
   cur = d;
-  document.title = d.t;
+  document.title = d.t; $("#pnav").hidden = false;   // 빈 화면(boot.js의 showEmpty)에서 첫 페이지를 만들면 아래 단추 줄이 돌아온다
   if (!d.ghost) try { localStorage.setItem(KEY, d.f); } catch (e) {}
 
   const src = FILES[d.f] || "";
@@ -359,7 +378,7 @@ function show(to) {
       top1.appendChild(hf);
     }
   }
-  goMark(body);
+  goMark(body); embeds(body);
   syncFold();
   renderPageFoot(d);
   tree();

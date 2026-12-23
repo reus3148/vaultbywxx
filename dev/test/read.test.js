@@ -1,0 +1,139 @@
+// 읽기: 본문이 브라우저에서 안전하게 그려지는지, 링크·백링크·검색·목록 순서
+"use strict";
+const { suite, assert } = require("./helpers");
+const it = suite();
+
+it("글 속의 주소가 태그의 속성으로 새지 않는다", {
+  "주입.md": [
+    "![x https://e/style=position:fixed;inset:0;z-index:99999//](https://a.invalid/b.png)",
+    "![x https://e/onerror=window.PWNED=1//](https://a.invalid/c.png)",
+    "- [[대상#x https://e/style=position:fixed;inset:0//]]",
+    "- `**코드** [[대상]]`",
+    "",
+  ].join("\n"),
+  "대상.md": "- 대상\n",
+}, async v => {
+  await v.open("주입");
+  await v.page.waitForSelector("#noteBody img.pic", { state: "attached" });
+  await v.page.waitForTimeout(300);   // 그림이 못 받아져 onerror가 돌 틈
+  const got = await v.page.evaluate(() => ({
+    // 본문에는 on… 속성도, 너비 말고 다른 style도 없어야 한다
+    leaked: [...document.querySelectorAll("#noteBody *")].flatMap(el => [...el.attributes].filter(a => /^on/i.test(a.name) || (a.name === "style" && !/^width:\d+px$/.test(a.value))).map(a => el.tagName + " " + a.name + "=" + a.value)),
+    imgs: [...document.querySelectorAll("#noteBody img.pic")].map(im => [...im.attributes].map(a => a.name).join(" ") + " / " + getComputedStyle(im).position),
+    pwned: window.PWNED === 1,
+    linkH: document.querySelector("#noteBody .wl").dataset.h,
+    code: document.querySelector("#noteBody code").innerHTML,
+  }));
+  assert.deepEqual(got.leaked, []);
+  assert.deepEqual(got.imgs, ["class src alt loading / static", "class src alt loading / static"]);
+  assert.equal(got.pwned, false);
+  assert.equal(got.linkH, "x https://e/style=position:fixed;inset:0//");
+  assert.equal(got.code, "**코드** [[대상]]");
+});
+
+// 검색 결과·제목 링크·백링크·개요는 모두 '그 문서의 그 줄'로 간다(js/find.js의 jump): 접힌 제목을 펴고, 화면 안으로 옮기고, 잠깐 칠한다
+const NA = "# 첫째 제목\n\n" + Array.from({ length: 80 }, (_, i) => "- 줄 " + i + "\n").join("") + "\n# 둘째 제목\n\n- 나의 글 찾을말\n";
+const lineOf = (text, line) => text.split("\n").indexOf(line);
+
+it("링크 · 제목 링크 · 백링크 · 검색 · 개요로 그 줄까지 간다", {
+  "대문.md": "# 대문\n\n- [[나]]\n- [[가]]\n",
+  "대문/가.md": "- 가의 글 [[나]]\n- 제목으로 [[나#둘째 제목]]\n",
+  "대문/나.md": NA,
+}, async v => {
+  const { page } = v;
+  const at = f => page.waitForFunction(f => cur.f === f, f);
+  const lit = sel => page.waitForFunction(sel => {   // 그 줄이 칠해졌고, 보이고, 화면 안에 있다
+    const el = document.querySelector(sel); if (!el || !el.classList.contains("hit") || !el.offsetParent) return false;
+    const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight;
+  }, sel);
+  await v.open("대문");
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#tree a.row[data-doc-f^="대문/"]')].map(a => a.dataset.docF)), ["대문/나", "대문/가"], "하위 페이지는 이름순(가, 나)이 아니라 윗 페이지의 링크 순서");
+
+  await page.click('#noteBody .wl[data-f="대문/가"]'); await at("대문/가");
+  await page.click('#noteBody .wl[data-h="둘째 제목"]'); await at("대문/나");   // [[나#둘째 제목]]
+  await lit('#noteBody [data-raw-h="둘째 제목"]');
+
+  // 백링크: 윗 페이지의 '링크 하나뿐인 줄'은 빼고, 글 속에서 건 줄만. 누르면 그 줄로
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#pageFoot .bl-hit")].map(a => a.dataset.blF + ":" + a.dataset.blI)), ["대문/가:0", "대문/가:1"]);
+  await page.click("#pageFoot .backlinks summary");   // 처음에는 접혀 있다
+  await page.click('#pageFoot .bl-hit[data-bl-i="1"]'); await at("대문/가");
+  await lit('#noteBody li[data-line="1"]');
+
+  await page.keyboard.press("Control+K"); await page.fill("#findIn", "찾을말");
+  await page.waitForSelector("#findList a[data-k]"); await page.keyboard.press("Enter"); await at("대문/나");
+  await lit(`#noteBody li[data-line="${lineOf(NA, "- 나의 글 찾을말")}"]`);
+
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.click(`#tree a[data-ol="${lineOf(NA, "# 둘째 제목")}"]`);   // 목록에 딸린 개요
+  await lit('#noteBody [data-raw-h="둘째 제목"]');
+});
+
+// 검색 결과를 방향키로 고른다(js/find.js의 findPick)
+const MANY = "# 많은 글\n\n" + Array.from({ length: 40 }, (_, i) => "- 고를말 " + i + "\n").join("");
+it("검색: ↑↓로 결과를 고르고 Enter로 그 줄에 간다", {
+  "대문.md": "# 대문\n\n- [[하나]]\n- [[둘]]\n- [[많은 글]]\n\n" + Array.from({ length: 60 }, (_, i) => "- 대문 줄 " + i + "\n").join(""),
+  "대문/하나.md": "- 하나의 찾을말\n- 과일 #사과\n",
+  "대문/둘.md": "- 둘의 찾을말\n- 또 찾을말 둘째\n- 과일 #사과\n",
+  "대문/많은 글.md": MANY,
+}, async v => {
+  const { page } = v, at = f => page.waitForFunction(f => typeof cur !== "undefined" && !!cur && cur.f === f, f);
+  const sel = () => page.evaluate(() => {
+    const list = document.querySelector("#findList"), on = list.querySelectorAll("a.on"), a = on[0], r = a && a.getBoundingClientRect(), L = list.getBoundingClientRect();
+    return { n: on.length, k: a ? +a.dataset.k : -1, text: a ? a.textContent : "", seen: !!a && r.top >= L.top - 1 && r.bottom <= L.bottom + 1, active: document.querySelector("#findIn").getAttribute("aria-activedescendant"), aria: a ? a.getAttribute("aria-selected") : "" };
+  });
+  const hit = () => page.evaluate(() => { const el = document.querySelector("#noteBody .hit"); return el ? el.textContent : ""; });
+  await v.open("대문", true);
+  await page.evaluate(() => scrollTo(0, 400)); const y0 = await page.evaluate(() => scrollY);
+
+  await page.keyboard.press("Control+K"); await page.fill("#findIn", "찾을말"); await page.waitForSelector("#findList a[data-k]");
+  let s = await sel();
+  assert.deepEqual([s.n, s.k, s.active, s.aria], [1, 0, "fh0", "true"]);   // 처음에는 첫 결과
+  assert.match(s.text, /하나의 찾을말/);
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); s = await sel();
+  assert.deepEqual([s.n, s.k, s.active], [1, 2, "fh2"]); assert.match(s.text, /또 찾을말 둘째/);
+  await page.keyboard.press("ArrowDown"); assert.equal((await sel()).k, 0);   // 끝에서 처음으로
+  await page.keyboard.press("ArrowUp"); assert.equal((await sel()).k, 2);     // 처음에서 끝으로
+  await page.keyboard.press("ArrowUp"); assert.equal((await sel()).k, 1);
+  await page.keyboard.type(" "); assert.equal((await sel()).k, 1);            // 빈칸은 찾는 글을 바꾸지 않는다: 고른 줄 그대로
+  assert.equal(await page.evaluate(() => { const b = document.querySelector("#findIn"); return document.activeElement === b && b.selectionStart === b.value.length; }), true);   // 방향키가 입력 칸의 커서를 옮기지 않는다
+  assert.equal(await page.evaluate(() => scrollY), y0);                       // 뒤의 글이 굴러가지 않는다
+  await page.keyboard.press("Enter"); await at("대문/둘");
+  await page.waitForFunction(() => !!document.querySelector("#noteBody .hit"));
+  assert.equal(await hit(), "둘의 찾을말");
+  assert.equal(await page.evaluate(() => document.querySelector("#find").hidden), true);
+
+  // 다시 열면 첫 결과부터. 글을 바꿔 찾으면 첫 결과로 돌아간다
+  await page.keyboard.press("Control+K"); assert.equal((await sel()).k, 0);
+  await page.keyboard.press("ArrowDown"); assert.equal((await sel()).k, 1);
+  await page.fill("#findIn", "고를말"); await page.waitForFunction(() => document.querySelectorAll("#findList a[data-k]").length === 40);
+  s = await sel(); assert.deepEqual([s.n, s.k, s.seen], [1, 0, true]);
+  // 결과가 길면 고른 줄이 보이게 목록이 따라 굴러간다
+  await page.keyboard.press("ArrowUp"); s = await sel();
+  assert.deepEqual([s.k, s.seen], [39, true]); assert.ok(await page.evaluate(() => document.querySelector("#findList").scrollTop) > 200);
+  await page.keyboard.press("ArrowDown"); s = await sel(); assert.deepEqual([s.k, s.seen], [0, true]);
+  assert.equal(await page.evaluate(() => document.querySelector("#findList").scrollTop), 0);
+  for (let i = 0; i < 25; i++) await page.keyboard.press("ArrowDown");
+  s = await sel(); assert.deepEqual([s.k, s.seen], [25, true]);
+  // 마우스를 올린 줄이 고른 줄이 된다(하나만 고른다). 가만히 둔 마우스 밑으로 목록이 굴러가거나 새로 나타나도 고른 줄을 빼앗지 않는다
+  const box = await page.locator("#findList a[data-k='24']").boundingBox(), mx = Math.round(box.x + box.width / 2), my = Math.round(box.y + box.height / 2);
+  await page.mouse.move(mx, my); s = await sel(); assert.deepEqual([s.n, s.k], [1, 24]);
+  for (let i = 0; i < 9; i++) await page.keyboard.press("ArrowDown");
+  await page.mouse.move(mx, my);   // 같은 자리의 mousemove(목록이 굴러가면 브라우저가 낸다): 그 밑에는 이제 다른 줄이 있다
+  await page.waitForTimeout(300); s = await sel(); assert.deepEqual([s.n, s.k, s.seen], [1, 33, true]);
+  await page.fill("#findIn", "고를말 1"); await page.waitForFunction(() => document.querySelectorAll("#findList a[data-k]").length === 11);
+  await page.waitForTimeout(300); s = await sel(); assert.deepEqual([s.n, s.k], [1, 0]);
+  assert.equal(await page.evaluate(() => document.querySelector("#findIn").getAttribute("aria-expanded")), "true");
+  await page.fill("#findIn", "고를말"); await page.waitForFunction(() => document.querySelectorAll("#findList a[data-k]").length === 40);
+  for (let i = 0; i < 25; i++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter"); await at("대문/많은 글");
+  await page.waitForFunction(() => !!document.querySelector("#noteBody .hit"));
+  assert.equal(await hit(), "고를말 25");
+
+  // 결과가 없으면 방향키·Enter는 아무것도 하지 않는다
+  await page.keyboard.press("Control+K"); await page.fill("#findIn", "없는말없는말");
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => [document.querySelector("#find").hidden, document.querySelector("#findList").textContent, document.querySelector("#findIn").hasAttribute("aria-activedescendant")].join()), "false,결과 없음,false");
+  await page.keyboard.press("Escape");
+
+  assert.deepEqual(v.errors, []);
+});

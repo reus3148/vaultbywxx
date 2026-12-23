@@ -160,10 +160,12 @@ async function tableEditDirect(cleanLineIdx, keep) {
       if (s2.r && s2.r.status === 409) {
         // 그 사이 다른 곳에서 파일이 바뀌었다: 새 원문에서 같은 표를 찾아 그 자리에 다시 얹는다
         const g = await getFile(path), M = g.r && g.r.ok && typeof g.j.text === "string" ? g.j.text.replace(/\r\n/g, "\n").split("\n") : null, at = M ? M.indexOf(orig[0]) : -1;
+        if (g.j && g.j.net) return { net: true };
         if (M && at >= 0 && at === M.lastIndexOf(orig[0]) && !orig.some((l, i) => M[at + i] !== l) && !isRow(M[at + orig.length] || "")) {
           text = splice(M, at, at + orig.length, lines); s2 = await putFile(path, text, g.j.sha);
         } else msg = "그 사이 다른 곳에서 이 표가 바뀌었어요.";
       }
+      if (!msg && s2.j && s2.j.net) return { net: true };   // 연결이 끊겼다: 표는 고친 채로 두고, 이어지면 다시 보낸다(tree.js의 tqRun)
       if (!msg && s2.r && s2.r.ok) {
         if (BY_F.get(d.f) === d) { keepSaved(d.f, text); if (FILES[d.f] === shown && clean(text) !== shown) { FILES[d.f] = clean(text); if (cur === d) redraw(d); } }
         return {};
@@ -262,7 +264,7 @@ function tcLeave() {   // 지금 칸의 글상자를 걷고 칸에 값을 적는
   if (!TC || !TC.td) return;
   const [r, c] = tcPos(TC.td);
   if (TC.ta.value !== TC.ta.dataset.was) { tcPush(); TC.rows[r].cells[c] = TC.ta.value.replace(/\r/g, "").trim().replace(/\n/g, "<br>"); }   // 칸 안의 줄바꿈(Shift+Enter)은 원문에 <br>로 적는다
-  TC.td.classList.remove("ed"); TC.td.innerHTML = tcHtml(TC.rows[r].cells[c]);
+  TC.td.classList.remove("ed"); TC.td.innerHTML = tcHtml(TC.rows[r].cells[c]); mathRun(TC.td);
   TC.td = TC.ta = null;
 }
 function tcMove(td) {
@@ -334,26 +336,31 @@ function tcEnd() {
   const shown = CL.join("\n");
   FILES[d.f] = shown; INDEX = null; BACKLINKS = null;
   TCSTALE = true; setTimeout(() => { if (TCSTALE && !TC) tcRedraw(d); }, 220);   // 링크·줄 번호를 맞추려고 다시 그린다(다른 칸을 곧바로 누른 때는 그 뒤에)
-  let tries = 0;
+  let tries = 0, tried = null;   // tried = 보냈지만 대답을 못 받은 저장 { a: 그 전 원문, b: 보낸 글 }
+  const path = d.f + ".md";   // 경로는 고친 때의 것: 뒤에 줄 선 이름 바꾸기가 화면의 경로를 먼저 바꿔 둔다
   tqPush({ done: T.drop ? "표를 지웠어요" : "표 저장됨", ui: uiSnap(), run: async () => {
     const back = msg => {
       if (BY_F.get(d.f) === d && FILES[d.f] === shown) { FILES[d.f] = before; INDEX = null; BACKLINKS = null; if (!TC) tcRedraw(d); else TCSTALE = true; }
       setTimeout(() => bStat(msg, true, true), 0);
       return { quiet: true };
     };
-    const path = d.f + ".md", g = await getFile(path);
+    const saved = (a, b) => {
+      if (BY_F.get(d.f) === d) keepSaved(d.f, b);
+      if (typeof UNDO !== "undefined") { UNDO.push({ d, path, a, b }); REDO.length = 0; }   // 표 밖에서 Ctrl+Z = 이 저장을 되돌린다(js/img.js의 rawUndo)
+      return {};
+    };
+    const g = await getFile(path);
+    if (g.j && g.j.net) return { net: true };
     if (!g.r || !g.r.ok || typeof g.j.text !== "string" || !g.j.sha) return back((g.j && g.j.error) || "표 고친 것을 저장하지 못했어요.");
     const raw = g.j.text.replace(/\r\n/g, "\n"), M = raw.split("\n"), hint = rawLineOf(raw, T.a);
+    if (tried && raw === tried.b) return saved(tried.a, tried.b);   // 앞서 보낸 것이 닿아 있었다
     let at = M[hint] === orig[0] ? hint : M.indexOf(orig[0]);
     if (at < 0 || (at !== hint && at !== M.lastIndexOf(orig[0])) || orig.some((l, i) => M[at + i] !== l) || isRow(M[at + orig.length] || ""))
       return back("그 사이 다른 곳에서 이 표가 바뀌어 고친 것을 저장하지 못했어요.");
     put(M, at);
     const text = M.join("\n"), s2 = await putFile(path, text, g.j.sha);
-    if (s2.r && s2.r.ok) {
-      if (BY_F.get(d.f) === d) keepSaved(d.f, text);
-      if (typeof UNDO !== "undefined") { UNDO.push({ d, path, a: raw, b: text }); REDO.length = 0; }   // 표 밖에서 Ctrl+Z = 이 저장을 되돌린다(js/img.js의 rawUndo)
-      return {};
-    }
+    if (s2.r && s2.r.ok) return saved(raw, text);
+    if (s2.j && s2.j.net) { tried = { a: raw, b: text }; return { net: true }; }
     if (s2.r && s2.r.status === 409 && !tries++) return { conflict: true };
     return back((s2.j && s2.j.error) || "표 고친 것을 저장하지 못했어요.");
   } });
@@ -403,6 +410,7 @@ function tcCell(wrap, k) {
 function tcRender() {
   TC.n = TC.rows[0].cells.length;
   TC.wrap.querySelector("table").innerHTML = TC.rows.map((r, i) => "<tr>" + r.cells.map(v => `<${i ? "td" : "th"}>${tcHtml(v)}</${i ? "td" : "th"}>`).join("") + "</tr>").join("");
+  mathRun(TC.wrap);
 }
 function tcOp(td, op) {
   if (!td || !td.isConnected) return;

@@ -1,10 +1,13 @@
-// [[ 문서 링크 자동완성 · / 슬래시 명령 메뉴 (원문 편집 창)
+// [[ 문서 링크 · # 태그 자동완성 · / 슬래시 명령 메뉴 (원문 편집 창)
 var AC = null, NAMES = null;
 const names = () => {   // 이름이 겹치는 문서(필기와 위키의 같은 이름)는 이름 대신 경로만 내놓는다 — 이름만 쓰면 어느 쪽인지 갈린다
   if (NAMES) return NAMES;
   const dup = t => (titleCounts().real.get(t) || 0) > 1;
   return NAMES = [...new Set([...DOCS.filter(d => !d.virt).map(d => slugOf(d)), ...DOCS.map(d => slugOf(d)), ...Object.keys(LINKS), ...NAMES_ALL])].filter(n => !dup(n));
 };
+
+// #으로 쓸 수 있는 이름: 이미 쓴 태그(많이 쓴 것부터) 다음에 빈칸 없는 문서 이름
+const tagNames = () => [...new Set([...usedTags(), ...names()])].filter(n => TAG_OK.test(n));
 
 const CMDS = [
   { k: "표", a: "table ㅍ", f: t => tableFromRaw(t) },
@@ -39,6 +42,8 @@ function acCheck(t) {
   const p = t.selectionStart, before = t.value.slice(0, p);
   let m = before.match(/\[\[([^\[\]\n|#]*)$/);
   if (m) return acShow(t, "link", p - m[1].length, m[1]);
+  m = before.match(/(?:^|\s)#([\p{L}\p{N}\p{M}\p{Extended_Pictographic}_\/-]+)$/u);   // 한 글자는 쳐야 뜬다: 줄 맨 앞의 #(제목)에서는 뜨지 않게
+  if (m) return acShow(t, "tag", p - m[1].length, m[1]);
   m = before.match(/(?:^|\s)\/([^\s/]*)$/);
   if (m) return acShow(t, "cmd", p - m[1].length - 1, m[1]);
   acHide();
@@ -47,8 +52,8 @@ function acCheck(t) {
 function acShow(t, kind, start, q) {
   const z = q.replace(/\s+/g, "").toLowerCase(), has = s => s.replace(/\s+/g, "").toLowerCase().includes(z);
   let items;
-  if (kind === "link") {
-    const all = names().filter(has), pre = all.filter(n => n.replace(/\s+/g, "").toLowerCase().startsWith(z));
+  if (kind === "link" || kind === "tag") {
+    const all = (kind === "tag" ? tagNames().filter(n => n.toLowerCase() !== q.toLowerCase()) : [...names(), ...usedTags()]).filter(has), pre = all.filter(n => n.replace(/\s+/g, "").toLowerCase().startsWith(z));
     items = [...new Set([...pre, ...all])].slice(0, 8).map(n => ({ k: n }));
   } else {
     items = CMDS.filter(c => (!c.when || c.when(t)) && (has(c.k) || has(c.a))).slice(0, 9);
@@ -71,6 +76,9 @@ function acPick(i) {
     taRep(t, x.k + close, a.start, p);
     t.setSelectionRange(a.start + x.k.length + 2, a.start + x.k.length + 2);
     acHide();
+  } else if (a.kind === "tag") {
+    taRep(t, x.k, a.start, p);
+    t.setSelectionRange(a.start + x.k.length, a.start + x.k.length);
   } else {
     taRep(t, "", a.start, p); acHide(); x.f(t);
   }
