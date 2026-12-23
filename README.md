@@ -84,6 +84,24 @@ localStorage.setItem("mdv:cfg", JSON.stringify({ repo: "dev/notes", token: "x", 
 | `js/tree.js` · `js/menu.js` | 목록에서 옮기기·이름 바꾸기·삭제·순서, 우클릭 메뉴 |
 | `js/find.js` · `js/img.js` | 검색·링크 이동, 그림 올리기 |
 
+### 시험
+
+```bash
+cd dev
+npm install
+npx playwright install chromium
+npm test
+```
+
+앱에는 빌드도 의존도 없습니다. `dev/package.json`은 시험에 쓰는 브라우저(Playwright)만 깔고, Node 20 이상·Python 3·git이 있으면 됩니다. 시험마다 `dev/serve.py`를 띄워 빈 저장소를 만들고, 진짜 브라우저로 화면을 눌러 본 뒤 저장소에 남은 커밋과 파일을 git으로 확인합니다. 올릴 때마다 GitHub Actions(`.github/workflows/test.yml`)에서도 돕니다.
+
+| 파일 | 보는 것 |
+| --- | --- |
+| `dev/test/md.test.js` | 마크다운 그리기(브라우저 없이): 꾸밈·링크·그림·표, 글 속의 주소가 태그를 깨뜨리지 않는지 |
+| `dev/test/read.test.js` | 읽기: 링크·제목 링크·백링크·검색·개요로 그 줄까지 가는지, 본문에 속성이 새지 않는지 |
+| `dev/test/edit.test.js` | 고치기: 편집·섹션 편집·새 페이지·체크박스·표·이름 바꾸기·옮기기·삭제·되돌리기·순서가 어떤 커밋으로 남는지 |
+| `dev/test/net.test.js` | 저장하는 도중 연결이 끊긴 때: 기다렸다 차례대로 보내는지, 대답만 못 받은 저장이 두 번 되지 않는지 |
+
 ## 아직 없는 것
 
 - GitHub 말고 다른 git 호스팅(GitLab, Gitea)
