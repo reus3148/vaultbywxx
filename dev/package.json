@@ -3,7 +3,7 @@
   "private": true,
   "description": "mdvault의 시험. 앱에는 빌드도 의존도 없다: 이 파일은 시험을 돌릴 때만 쓴다",
   "scripts": {
-    "test": "node --test test/md.test.js test/read.test.js test/edit.test.js test/net.test.js"
+    "test": "node --test test/md.test.js test/load.test.js test/read.test.js test/edit.test.js test/net.test.js"
   },
   "devDependencies": {
     "playwright": "1.63.0"

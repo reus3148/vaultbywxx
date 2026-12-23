@@ -40,10 +40,14 @@ const wikiGet = f => FILES[f] != null || !(WIKI && WIKI.files && WIKI.files[f]) 
       return true;
     }, () => { delete WGET[f]; return false; }));
 
+// 모든 글을 받는다: 기기에 둔 글은 꺼내고, 없는 글은 수십 개씩 묶어 받고(gh.js의 ghTexts), 그래도 남은 글은 여덟 개씩 나란히 하나씩 받는다
 const wikiAll = () => WALLOK ? Promise.resolve(true)
-  : (WALL = WALL || (async () => {   // 모든 글을 여덟 개씩 나란히 받는다(받은 적 있는 글은 기기에서 꺼낸다)
-      const todo = Object.keys(WIKI.files).filter(f => FILES[f] == null); let bad = 0;
-      await Promise.all(Array.from({ length: 8 }, async () => { for (let f; (f = todo.pop()) != null;) if (!(await wikiGet(f))) bad++; }));
+  : Date.now() < GHWAIT ? (wikiLater(), Promise.resolve(false))   // GitHub가 쉬라고 한 동안은 보내지 않는다(끝나면 wikiLater가 다시 부른다)
+  : (WALL = WALL || (async () => {
+      const todo = Object.keys(WIKI.files).filter(f => FILES[f] == null), got = await ghTexts(todo.map(f => WIKI.files[f])); let bad = 0;
+      for (const f of todo) { const t = got.get(WIKI.files[f]); if (t != null && FILES[f] == null) FILES[f] = clean(t); }
+      const rest = todo.filter(f => FILES[f] == null);
+      await Promise.all(Array.from({ length: 8 }, async () => { for (let f; (f = rest.pop()) != null;) if (Date.now() < GHWAIT || !(await wikiGet(f))) bad++; }));   // 막혔으면 남은 글은 보내지 않는다
       if (bad) throw new Error("some");
     })().then(() => {
       WALLOK = true;
@@ -52,7 +56,16 @@ const wikiAll = () => WALLOK ? Promise.resolve(true)
       BACKLINKS = null;
       if (cur) renderPageFoot(cur);
       return true;
-    }, () => { WALL = null; return false; }));
+    }, () => { WALL = null; wikiLater(); return false; }));
+
+// GitHub가 횟수 제한으로 막았으면: 알리고, 쉬라고 한 때가 지나면 나머지를 이어 받는다
+let WLATER = 0;
+function wikiLater() {
+  const ms = GHWAIT - Date.now(); if (ms <= 0 || WLATER) return;
+  const say = "GitHub가 요청을 잠시 막았어요. ", mine = () => $("#bStat").textContent.startsWith(say);
+  bStat(say + (ms < 90000 ? Math.ceil(ms / 1000) + "초" : Math.ceil(ms / 60000) + "분") + " 뒤에 나머지 글을 받을게요.", false, true);
+  WLATER = setTimeout(() => { WLATER = 0; wikiAll().then(ok => { if (ok && mine()) bStat("나머지 글을 다 받았어요"); }); }, ms + 300);
+}
 
 // ---- 트리 색인 (DOCS, BY_F) ----
 const OLC = new Map();   // 파일 → { 원문, 개요 }: 목록을 그릴 때마다 다시 읽지 않는다(원문이 바뀌면 다시)

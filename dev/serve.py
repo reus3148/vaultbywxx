@@ -6,7 +6,7 @@
 토큰으로 붙어 보려면 브라우저 콘솔에서:
     localStorage.setItem("mdv:cfg", JSON.stringify({repo: "dev/notes", token: "x", api: location.origin + "/__gh"}))
 """
-import base64, json, os, subprocess, sys, tempfile, threading, urllib.parse
+import base64, json, os, re, subprocess, sys, tempfile, threading, urllib.parse
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -47,12 +47,32 @@ def head():
 
 def ls(tree):
     out = []
-    for rec in git("ls-tree", "-r", "-z", tree).decode().split("\0"):
+    for rec in git("ls-tree", "-r", "-l", "-z", tree).decode().split("\0"):
         if rec:
             meta, path = rec.split("\t", 1)
-            mode, typ, sha = meta.split()
-            out.append({"path": path, "mode": mode, "type": typ, "sha": sha})
+            mode, typ, sha, size = meta.split()
+            out.append({"path": path, "mode": mode, "type": typ, "sha": sha, **({"size": int(size)} if size.isdigit() else {})})
     return out
+
+
+GQL_CUT = 100_000   # GraphQL의 Blob.text는 큰 글을 자른다(isTruncated). 진짜 GitHub의 기준은 이와 다를 수 있다
+
+
+def graphql(body):
+    """글 여러 개를 한 번에: repository(owner, name) { b0: object(oid: "…") { ... on Blob { text isTruncated } } … }"""
+    use(body["variables"]["n"])
+    rep = {}
+    for alias, oid in re.findall(r'(\w+):object\(oid:"([0-9a-f]+)"\)', body["query"]):
+        r = subprocess.run(["git", "--git-dir", gd(), "cat-file", "blob", oid], capture_output=True)
+        if r.returncode:
+            rep[alias] = None
+            continue
+        try:
+            text = r.stdout.decode("utf-8")
+            rep[alias] = {"text": text[:GQL_CUT], "isTruncated": len(text) > GQL_CUT}
+        except UnicodeDecodeError:   # 이진 파일
+            rep[alias] = {"text": None, "isTruncated": False}
+    return {"data": {"repository": rep}}
 
 
 def mktree(base, changes):
@@ -120,6 +140,10 @@ class H(SimpleHTTPRequestHandler):
             if len(parts) == 2:
                 return self.out({"installations": [{"id": 1}]})
             return self.out({"repositories": [{"full_name": "dev/notes", "private": True, "pushed_at": "2026-12-22T00:00:00Z"}, {"full_name": "dev/second", "private": False, "pushed_at": "2026-12-01T00:00:00Z"}]})
+        if parts == ["graphql"] and method == "POST":
+            if not self.headers.get("Authorization"):
+                return self.out({"message": "Requires authentication"}, 401)
+            return self.out(graphql(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))))
         if len(parts) < 3 or parts[0] != "repos":
             return self.out({"message": "Not Found"}, 404)
         use(parts[2])

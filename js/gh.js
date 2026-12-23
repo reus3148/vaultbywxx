@@ -46,6 +46,7 @@ var DATA = [], LINKS = {}, FILES = {}, WIKI = { files: {}, all: "" }, NAMES_ALL 
 var BUILT = Math.floor(Date.now() / 1000) + 3e8;   // 목록은 열 때마다 GitHub에서 새로 읽으니, 기기에 덧입혀 둔 저장본·동작은 다음에 열 때 모두 낡은 것이다
 var ROOT = "", JOURNAL = "", ATTACH = "", BRANCH = "", HEAD = "", READONLY = true, EMPTY_REPO = false;
 const IMGS = new Map();   // 그림 이름 → { sha, path }
+const BSIZE = new Map();   // 글의 sha → 크기(바이트). 묶어 받을 때 묶음을 나누는 데 쓴다
 const IMG_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
 const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", avif: "image/avif", bmp: "image/bmp" };
 
@@ -77,6 +78,14 @@ const GH = {
 };
 const store = async () => { try { return await caches.open("mdv-blob"); } catch (e) { return null; } };
 
+// GitHub가 횟수 제한으로 막은 때(403·429): 언제까지 쉬어야 하는지 적어 둔다. 그때까지 뒤에서 받는 일(nav.js의 wikiAll)은 멈춘다
+let GHWAIT = 0;
+function ghLimited(r) {
+  const ra = +r.headers.get("retry-after"), reset = +r.headers.get("x-ratelimit-reset");
+  const ms = ra > 0 ? ra * 1000 : r.headers.get("x-ratelimit-remaining") === "0" && reset ? reset * 1000 - Date.now() : 60000;   // 알려 주지 않으면 1분
+  GHWAIT = Math.max(GHWAIT, Date.now() + Math.min(Math.max(ms, 1000), 3600000));   // 이 기기의 시계가 틀려도 1초~1시간 안에서만
+}
+
 // 내용(sha)으로 받는다: 한 번 받은 글·그림은 기기에 두고 다시 받지 않는다
 async function blobGet(sha, path, kind) {
   const c = await store(), key = "/b/" + sha;
@@ -84,6 +93,7 @@ async function blobGet(sha, path, kind) {
   let r;
   if (TOKEN() || GH.api !== API0) r = await GH.f(GH.repo("git/blobs/" + sha), { headers: { Accept: "application/vnd.github.raw+json" }, cache: "default" });
   else r = await fetch(GH.raw(path));   // 토큰 없이 여는 공개 저장소: API 횟수 제한(시간당 60번)을 피해 원문 주소로 받는다
+  if (r.status === 403 || r.status === 429) ghLimited(r);   // 목록을 읽은 저장소의 글이 막혔으면 권한이 아니라 횟수 제한이다
   if (!r.ok) throw new Error("blob " + r.status);
   const ext = (path.split(".").pop() || "").toLowerCase(), b = await r.blob();
   const body = kind === "blob" ? new Blob([b], { type: MIME[ext] || b.type || "application/octet-stream" }) : b;
@@ -91,6 +101,40 @@ async function blobGet(sha, path, kind) {
   return kind === "blob" ? body : body.text();
 }
 const ghText = f => blobGet(WIKI.files[f], f + ".md", "text");
+
+// 글 여러 개를 GraphQL로 묶어 받는다(로그인했거나 토큰이 있을 때): sha → 글.
+// 글마다 요청을 하나씩 보내면 큰 볼트를 처음 열 때 GitHub의 횟수 제한(시간당 5,000번, 분당 900번쯤)에 걸린다.
+// 기기에 이미 둔 글, 큰 글, 여기서 받지 못한 글은 빠진다: 그것들은 blobGet이 전처럼 하나씩 받는다
+let GQLN = 80;   // 한 번에 묶는 개수. 거절되면 그 묶음의 반으로 줄이고, 10개도 안 되면 묶어 받기를 그만둔다(0)
+async function ghTexts(shas) {
+  const out = new Map();
+  if (!GQLN || !(TOKEN() || GH.api !== API0)) return out;   // 토큰 없이 여는 공개 저장소는 GraphQL을 쓸 수 없다
+  const c = await store(); let have = new Set();
+  if (c) try { have = new Set((await c.keys()).map(q => q.url.slice(q.url.lastIndexOf("/") + 1))); } catch (e) {}
+  const todo = [...new Set(shas)].filter(s => /^[0-9a-f]{40,64}$/.test(s) && !have.has(s) && !(BSIZE.get(s) > 2e5));
+  const [o, n] = CFG.repo.split("/");
+  const worker = async () => {
+    while (todo.length && GQLN && Date.now() >= GHWAIT) {
+      const b = []; for (let size = 0; todo.length && b.length < GQLN && size < 1e6;) { const s = todo.pop(); b.push(s); size += BSIZE.get(s) || 4000; }   // 묶음 하나: 80개 또는 1MB까지
+      const query = "query($o:String!,$n:String!){repository(owner:$o,name:$n){" + b.map((s, i) => `b${i}:object(oid:"${s}"){...on Blob{text isTruncated}}`).join(" ") + "}}";
+      let r, j = null;
+      try {
+        r = await GH.f(GH.api + "/graphql", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, variables: { o, n } }) });
+        if (r.ok) j = await r.json();
+      } catch (e) { todo.length = 0; return; }   // 연결이 끊겼다: 그만둔다(하나씩 받는 쪽도 곧 같은 것을 안다)
+      if (r.status === 429 || (r.status === 403 && (r.headers.get("retry-after") || r.headers.get("x-ratelimit-remaining") === "0")) || ((j && j.errors) || []).some(e => e.type === "RATE_LIMITED")) { ghLimited(r); return; }
+      const rep = j && j.data && j.data.repository;
+      if (!rep) { GQLN = Math.min(GQLN, b.length >> 1); if (GQLN < 10) GQLN = 0; todo.push(...b); continue; }   // 묶음이 너무 컸거나, 이 토큰·서버로는 안 된다
+      await Promise.all(b.map(async (s, i) => {
+        const x = rep["b" + i]; if (!x || typeof x.text !== "string" || x.isTruncated) return;   // 이진 파일·잘린 글·못 찾은 것: 하나씩 받는 쪽으로
+        const t = x.text.replace(/^\uFEFF/, ""); out.set(s, t);
+        if (c) try { await c.put("/b/" + s, new Response(t, { headers: { "Content-Type": "text/plain; charset=utf-8" } })); } catch (e) {}
+      }));
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return out;
+}
 const IMGURL = {};
 async function ghImg(name) {   // 그림 이름 → 화면에 넣을 주소(없으면 null)
   if (IMGURL[name]) return IMGURL[name];
@@ -123,7 +167,7 @@ function buildModel(entries) {
     if (IMG_EXT.test(e.path)) { const nm = e.path.split("/").pop(); if (!IMGS.has(nm)) IMGS.set(nm, { sha: e.sha, path: e.path }); continue; }
     if (!/\.md$/i.test(e.path) || !inRoot(e.path)) continue;
     const rel = e.path.slice(0, -3), n = node(rel);
-    delete n.virt; WIKI.files[rel] = e.sha; FILES[rel] = null; names.add(n.t);
+    delete n.virt; WIKI.files[rel] = e.sha; FILES[rel] = null; names.add(n.t); if (e.size != null) BSIZE.set(e.sha, e.size);
     if (DAY_RE.test(n.t) && rel.includes("/")) { const d = rel.slice(0, rel.lastIndexOf("/")); jcount.set(d, (jcount.get(d) || 0) + 1); }
   }
   // 저널 폴더: 설정에 없으면 날짜 파일(YYYY-MM-DD.md)이 가장 많은 폴더
@@ -522,7 +566,7 @@ addEventListener("DOMContentLoaded", () => {
 
 const SCRIPTS = ["md", "nav", "find", "edit", "table", "complete", "tree", "menu", "img", "boot"];
 const loadScripts = () => SCRIPTS.reduce((p, n) => p.then(() => new Promise((ok, no) => { const s = document.createElement("script"); s.src = "js/" + n + ".js?v=" + APPV; s.onload = ok; s.onerror = no; document.body.appendChild(s); })), Promise.resolve());
-const APPV = "7";
+const APPV = "8";
 
 async function boot() {
   if (AUTHERR) return setup("GitHub 로그인이 끝나지 않았어요: " + AUTHERR, "pick");
