@@ -15,7 +15,7 @@ function index() {
       const at = () => path.filter(x => x && x !== d.t).join(" › "), m = raw.match(/^(#{1,6})\s+(.*?)\s*#*$/);
       if (m) { const t = plain(m[2]); path.length = m[1].length - 1; if (t !== d.t) add(d, i, t, at(), 1); path[m[1].length - 1] = t; return; }
       if (/^\s*\|/.test(raw)) { if (!/^[\s|:-]+$/.test(raw)) add(d, i, plain(raw).trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim()).filter(Boolean).join(" · "), at(), 2); return; }
-      add(d, i, plain(raw.replace(/^\s*>\s?/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")), at(), 2);
+      add(d, i, plain(raw.replace(/^\s*>\s?(?:\[![^\]\s]+\][+-]?[ \t]*)?/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")), at(), 2);
     });
   }
 }
@@ -94,10 +94,47 @@ function goTo(b) {
   jump(hit || { d, i: -1 });
 }
 
-function findOpen(on) {
-  const p = $("#find"); if (p.hidden === !on) return;
-  p.hidden = !on; if ($("#findBtn")) $("#findBtn").setAttribute("aria-expanded", String(on));
-  if (on) { p.style.setProperty("--poptop", $(".bar").getBoundingClientRect().bottom + 6 + "px"); $("#findIn").focus(); $("#findIn").select(); }
+function findOpen(on, q) {   // q를 주면 그 글로 바로 찾는다(#태그를 눌렀을 때): 폰에서 글자판이 결과를 가리지 않게 입력 칸을 잡지 않는다
+  const p = $("#find"), box = $("#findIn");
+  if (p.hidden === on) {
+    p.hidden = !on; if ($("#findBtn")) $("#findBtn").setAttribute("aria-expanded", String(on));
+    if (on) { p.style.setProperty("--poptop", $(".bar").getBoundingClientRect().bottom + 6 + "px"); if (q == null) { box.focus(); box.select(); } }
+  }
+  if (on && q != null) { box.value = q; find(q); }
+}
+
+// ![[노트]] · ![[노트#제목]]: 그 글(제목을 적었으면 그 제목 아래만)을 그 자리에 펼쳐 넣는다. 고칠 수는 없다(읽기만).
+// 제 안에 저를 넣었거나(돌고 도는 것) 세 겹보다 깊으면 펼치지 않고 링크로만 둔다
+function mdSection(text, h) {   // 그 제목 줄부터 같거나 더 높은 다음 제목 앞까지. 그 제목이 없으면 null
+  const lines = text.split("\n"), want = nk(h); let a = -1, lv = 0, code = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(```|~~~)/.test(lines[i])) { code = !code; continue; }
+    const m = !code && lines[i].match(/^(#{1,6})\s+(.*?)\s*#*$/); if (!m) continue;
+    if (a < 0) { if (nk(m[2]) === want) { a = i; lv = m[1].length; } }
+    else if (m[1].length <= lv) return lines.slice(a, i).join("\n");
+  }
+  return a < 0 ? null : lines.slice(a).join("\n");
+}
+function embeds(root) {
+  root.querySelectorAll(".wl[data-embed]").forEach(b => {
+    if (b._box) return;
+    const f = b.dataset.f, up = b.closest("#noteBody") && cur ? [cur.f] : [];
+    for (let x = b.closest(".sub"); x; x = x.parentElement && x.parentElement.closest(".sub")) up.push(x.dataset.f);
+    if (up.includes(f) || up.length > 3) return;
+    const box = b._box = document.createElement("div"), host = b.closest("li, td, th"); box.className = "sub embed"; box.dataset.f = f;
+    if (host) host.insertBefore(box, [...host.children].find(c => c.tagName === "UL") || null);
+    else (b.closest("p, h2, h3, h4, h5, blockquote") || b).after(box);
+    const note = t => { box.innerHTML = '<p class="wait"></p>'; box.firstChild.textContent = t; };
+    const fill = late => {
+      if (!box.isConnected) return;
+      const part = b.dataset.h ? mdSection(FILES[f] || "", b.dataset.h) : FILES[f] || "";
+      if (part == null) return note("'" + b.dataset.h + "' 제목을 찾지 못했어요.");
+      box.innerHTML = renderMd(part); fold(box, false); goMark(box); embeds(box);
+      if (late) syncFold();
+    };
+    if (FILES[f] == null && WIKI && WIKI.files && WIKI.files[f]) { note("불러오는 중…"); wikiGet(f).then(ok => ok ? fill(true) : box.isConnected && note("불러오지 못했어요.")); }
+    else fill();
+  });
 }
 
 $("#findIn").addEventListener("input", e => find(e.target.value));
@@ -106,6 +143,7 @@ $("#findList").addEventListener("click", e => { const a = e.target.closest("a[da
 
 body.addEventListener("click", e => {
   if (e.target.matches("input.cb")) { cbToggle(e.target); return; }
+  const tag = e.target.closest(".tag"); if (tag) { e.preventDefault(); findOpen(true, "#" + tag.dataset.tag); return; }
   const he = e.target.closest("[data-hedit]");
   if (he) { e.preventDefault(); e.stopPropagation(); edOpen(+he.dataset.hedit); return; }
   const te = e.target.closest("[data-tedit]");
@@ -130,6 +168,7 @@ body.addEventListener("click", e => {
     const host = b.closest("li, td, th");
     if (host) host.insertBefore(box, [...host.children].find(c => c.tagName === "UL") || null);
     else (b.closest("p, h2, h3, h4, h5, blockquote") || b).after(box);
+    embeds(box);
   }
   b._box.hidden = !b._box.hidden; b.setAttribute("aria-expanded", String(!b._box.hidden)); syncFold();
 });

@@ -42,7 +42,7 @@ test("그림: ![[이름]]·![설명](주소)", () => {
   assert.equal(inline("![[그림.png]]"), '<img class="pic" src="img/%EA%B7%B8%EB%A6%BC.png" alt="그림.png" loading="lazy">');
   assert.equal(inline("![[폴더/그림.png|300]]"), '<img class="pic" src="img/%EA%B7%B8%EB%A6%BC.png" alt="폴더/그림.png" loading="lazy" style="width:300px">');
   assert.equal(inline("![[그림.png|설명]]"), '<img class="pic" src="img/%EA%B7%B8%EB%A6%BC.png" alt="설명" loading="lazy">');
-  assert.equal(inline("![[노트]]"), '<i class="img">(첨부 노트)</i>');
+  assert.equal(inline("![[파일.pdf]]"), '<i class="img">(첨부 파일.pdf)</i>');
   assert.equal(inline("![설명](https://a.com/b.png)"), '<img class="pic ext" src="https://a.com/b.png" alt="설명" loading="lazy">');
   assert.equal(inline("![설명](그림/b%20c.png)"), '<img class="pic" src="img/b%20c.png" alt="설명" loading="lazy">');
 });
@@ -97,3 +97,76 @@ test("문서: 머리 줄·제목·불릿·체크박스·표·코드 블록", () 
     '<li data-line="19" class="ol"><span class="no">1.</span>하나</li>',
   ]) assert.ok(out.includes(part), "없음: " + part + "\n— 그린 것: " + out);
 });
+
+const EMB = (f, h = "") => `<button type="button" class="wl" data-embed data-f="${f}" data-h="${h}" aria-expanded="false">`;
+const TAG = t => `<button type="button" class="tag" data-find data-tag="${t}">#${t}</button>`;
+const M = (t, d) => `<span class="math"${d ? ' data-d="1"' : ""}>${t}</span>`;
+
+test("취소선과 밑줄 꾸밈: ~~취소~~ · _기울임_ · __굵게__", () => {
+  assert.equal(inline("~~취소~~ _기울임_ __굵게__"), "<del>취소</del> <em>기울임</em> <b>굵게</b>");
+  assert.equal(inline("**굵고 _기운_ 글** ~~==둘 다==~~"), "<b>굵고 <em>기운</em> 글</b> <del><mark>둘 다</mark></del>");
+  assert.equal(inline("(_괄호 안_), \"_따옴표 안_\""), "(<em>괄호 안</em>), &quot;<em>따옴표 안</em>&quot;");
+  // 낱말 가운데의 밑줄, 빈칸과 붙은 밑줄·물결, 하나뿐인 물결은 그대로
+  for (const t of ["snake_case_name", "한글_가운데_밑줄", "_앞에만 붙은_글", "a _ b _ c", "1~2시간 ~ 3~4시간", "10 ~~ 20 ~~ 30", "~~~"]) assert.equal(inline(t), t, t);
+  assert.equal(inline("\\_밑줄\\_ \\~\\~물결\\~\\~ \\$5"), "_밑줄_ ~~물결~~ $5");
+  assert.equal(inline("https://a.com/_b_/__c__/x 와 _d_"), A("https://a.com/_b_/__c__/x") + "https://a.com/_b_/__c__/x</a> 와 <em>d</em>");
+  assert.equal(inline("`~~코드~~ _안_`"), "<code>~~코드~~ _안_</code>");
+});
+
+test("#태그: 줄 처음이나 빈칸 뒤, 숫자뿐이면 아니다", () => {
+  assert.equal(inline("#태그 글 #a/b-c_d #2024-결산"), TAG("태그") + " 글 " + TAG("a/b-c_d") + " " + TAG("2024-결산"));
+  assert.equal(inline("끝에 #태그."), "끝에 " + TAG("태그") + ".");
+  assert.equal(inline("줄<br>#둘째"), "줄<br>" + TAG("둘째"));
+  for (const t of ["#1 순위", "C# 언어", "a#b", "# 빈칸 뒤", "## 둘", "\\#태그"]) assert.equal(inline(t).includes("<button"), false, t);
+  assert.equal(inline("\\#태그"), "#태그");
+  assert.equal(inline("https://a.com/#/b #c"), A("https://a.com/#/b") + "https://a.com/#/b</a> " + TAG("c"));
+  assert.equal(inline("[[노트#제목]] [[#제목]]").includes('class="tag"'), false);
+  assert.equal(inline("`#코드`"), "<code>#코드</code>");
+  assert.equal(inline("#_밑_줄_"), TAG("_밑_줄_"));   // 태그 안의 밑줄은 꾸밈이 아니다
+  assert.equal(renderMd("## 제목 #태그"), '<h3 data-line="0" data-lv="2" data-raw-h="제목 #태그">제목 ' + TAG("태그") + "</h3>");
+  assert.equal(renderMd("#제목아님"), '<p data-line="0">' + TAG("제목아님") + "</p>");
+});
+
+test("수식: $…$ · $$…$$는 원문 그대로 둔다(안의 _·*·[[ 가 꾸밈이 되지 않는다)", () => {
+  assert.equal(inline("값 $a_1 + b_2 = *c*$ 끝"), "값 " + M("a_1 + b_2 = *c*") + " 끝");
+  assert.equal(inline("함수$f(x)$는"), "함수" + M("f(x)") + "는");
+  assert.equal(inline("$$\\sum_{i=1}^n x_i$$"), M("\\sum_{i=1}^n x_i", 1));
+  assert.equal(inline("$a < b$ & $[[노트]]$"), M("a &lt; b") + " &amp; " + M("[[노트]]"));
+  assert.equal(inline("$<img src=x onerror=alert(1)>$"), M("&lt;img src=x onerror=alert(1)&gt;"));
+  // 돈: 여는 $ 뒤·닫는 $ 앞이 빈칸이거나, 닫는 $ 뒤가 숫자면 수식이 아니다
+  for (const t of ["$5 주고 $10 받음", "$5-$10", "가격은 $5, 세금은 $2.", "US$ 5", "$ x $", "$", "$$"]) assert.equal(inline(t), t, t);
+  assert.equal(inline("\\$5 와 \\$x\\$"), "$5 와 $x$");
+  assert.equal(inline("`$x$`"), "<code>$x$</code>");
+  assert.equal(inline("https://a.com/?q=$b$c"), A("https://a.com/?q=$b$c") + "https://a.com/?q=$b$c</a>");
+});
+
+test("수식 블록: 한 줄이거나 $$ 줄부터 $$ 줄까지. 닫는 $$가 없으면 글이다", () => {
+  assert.equal(renderMd("$$a_1 < b$$"), '<div class="math" data-line="0" data-d="1">a_1 &lt; b</div>');
+  assert.equal(renderMd("글\n$$\na = b \\\\\n_c_ = *d*\n$$\n- 뒤"), '<p data-line="0">글</p><div class="math" data-line="1" data-d="1">a = b \\\\\n_c_ = *d*</div><ul><li data-line="5">뒤</li></ul>');
+  assert.equal(renderMd("$$\n닫지 않은 수식\n- 줄"), '<p data-line="0">$$</p><p data-line="1">닫지 않은 수식</p><ul><li data-line="2">줄</li></ul>');
+  assert.equal(renderMd("$$x$$ 뒤에 글"), '<p data-line="0">' + M("x", 1) + " 뒤에 글</p>");
+  assert.equal(renderMd("```\n$$\nx\n$$\n```"), '<pre data-line="0"><code>$$\nx\n$$</code></pre>');
+});
+
+test("콜아웃: > [!종류] 제목, 접기(+·-), 그냥 인용문", () => {
+  assert.equal(renderMd("> [!tip] **제목**\n> 첫 줄\n> _둘째_ 줄"), '<div class="callout c-tip" data-line="0"><div class="ctitle"><b>제목</b></div><div class="cbody">첫 줄<br><em>둘째</em> 줄</div></div>');
+  assert.equal(renderMd("> [!WARNING]\n> 글"), '<div class="callout c-warn" data-line="0"><div class="ctitle">주의</div><div class="cbody">글</div></div>');
+  assert.equal(renderMd("> [!note]- 접힌 것\n> 글"), '<details class="callout c-note" data-line="0"><summary class="ctitle">접힌 것</summary><div class="cbody">글</div></details>');
+  assert.equal(renderMd("> [!bug]+\n> 글"), '<details class="callout c-bad" data-line="0" open><summary class="ctitle">버그</summary><div class="cbody">글</div></details>');
+  assert.equal(renderMd("> [!모르는것] "), '<div class="callout c-note" data-line="0"><div class="ctitle">모르는것</div></div>');
+  assert.equal(renderMd("글\n> [!todo] 할 일\n\n- 뒤"), '<p data-line="0">글</p><div class="callout c-note" data-line="1"><div class="ctitle">할 일</div></div><ul><li data-line="3">뒤</li></ul>');
+  // 종류 자리에 넣은 글이 태그 밖으로 새지 않는다
+  const bad = renderMd('> [!x"onmouseover="alert(1)] <img src=x onerror=alert(1)>\n> 글');
+  assert.equal(bad, '<div class="callout c-note" data-line="0"><div class="ctitle">&lt;img src=x onerror=alert(1)&gt;</div><div class="cbody">글</div></div>');
+  assert.equal(renderMd('> [!<b>"x"</b>]'), '<div class="callout c-note" data-line="0"><div class="ctitle">&lt;b&gt;&quot;x&quot;&lt;/b&gt;</div></div>');
+  assert.equal(renderMd("> 그냥 인용\n> [!tip] 둘째 줄"), '<blockquote data-line="0">그냥 인용<br>[!tip] 둘째 줄</blockquote>');
+});
+
+test("![[노트]]: 있는 문서는 펼쳐 넣을 단추, 없는 것은 첨부로", () => {
+  assert.equal(inline("![[노트]]"), EMB("노트") + "노트</button>");
+  assert.equal(inline("![[노트#제목]] ![[노트#제목|이름]]"), EMB("노트", "제목") + "노트#제목</button> " + EMB("노트", "제목") + "이름</button>");
+  assert.equal(inline("![[필기/내과/순환기]]"), EMB("필기/내과/순환기") + "순환기</button>");
+  assert.equal(inline("![[없는 문서]]"), '<i class="img">(첨부 없는 문서)</i>');
+  assert.equal(inline("[[노트]]"), WL("노트") + "노트</button>");
+});
+

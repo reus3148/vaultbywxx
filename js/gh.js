@@ -579,7 +579,7 @@ const SCRIPTS = ["md", "nav", "find", "edit", "table", "complete", "tree", "menu
 const scriptSrc = n => "js/" + n + ".js?v=" + APPV;
 // 앱 파일은 나란히 받고, 실행은 적힌 순서대로 한다(async = false)
 const loadScripts = () => Promise.all(SCRIPTS.map(n => new Promise((ok, no) => { const s = document.createElement("script"); s.src = scriptSrc(n); s.async = false; s.onload = ok; s.onerror = no; document.body.appendChild(s); })));
-const APPV = "9";
+const APPV = "10";
 
 // ---- 폴더 목록 ----
 // 받은 목록(글·그림의 경로와 sha)을 기기에 둔다(mdv:tree). 다음에 열 때는 그것으로 먼저 열고(boot), 인터넷이 없을 때도 그것으로 연다.

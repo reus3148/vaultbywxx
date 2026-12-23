@@ -1,5 +1,5 @@
 // 통합 폴더·파일 트리(1파일 = 1페이지), 노션식 사이드바, 오늘 저널·백링크, 고친 문서 달력, 글 늦게 받기
-const plain = s => String(s ?? "").replace(/\\\|/g, "|").replace(/!\[\[[^\]]*\]\]/g, "").replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, "$1").replace(/\[([^\]]+)\]\(https?:[^)\s]+\)/g, "$1").replace(/\*\*|==|`/g, "").replace(/<br\s*\/?>/gi, " ");
+const plain = s => String(s ?? "").replace(/\\\|/g, "|").replace(/!\[\[[^\]]*\]\]/g, "").replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, "$1").replace(/\[([^\]]+)\]\(https?:[^)\s]+\)/g, "$1").replace(/\*\*|==|~~|`/g, "").replace(/<br\s*\/?>/gi, " ");
 const nk = s => plain(s).replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 const EDITABLE = f => !READONLY && !!f;
 const clean = raw => String(raw ?? "").replace(/\r\n/g, "\n");
@@ -214,7 +214,9 @@ function toggleAllFolds() {
 }
 
 // ---- 백링크 & 하위 페이지 (#pageFoot) ----
-const WL_RE = /(?<!!)\[\[([^\]|#]+)(?:#([^\]|]*))?(?:\|([^\]]*))?\]\]/g;
+// [[문서]]와 ![[문서]](펼쳐 넣기)를 함께 찾는다. ![[그림.png]]는 문서가 아니니 뺀다(NOIMG: [[ 바로 뒤에서, 앞이 ![[이고 이름이 그림 파일이면 맞지 않는다)
+const NOIMG = "(?!(?<=!\\[\\[)[^\\]|#]*\\.(?:png|jpe?g|gif|webp|svg|avif|bmp)\\s*\\\\?(?:[\\]|#]|$))";
+const WL_RE = new RegExp("\\[\\[" + NOIMG + "([^\\]|#]+)(?:#([^\\]|]*))?(?:\\|([^\\]]*))?\\]\\]", "gi");
 
 function buildBacklinks() {
   if (BACKLINKS) return BACKLINKS;
@@ -296,7 +298,7 @@ function renderPageFoot(d) {
 
   foot.innerHTML = html;
   foot.hidden = !html;
-  goMark(foot);
+  goMark(foot); mathRun(foot);
 }
 
 $("#pageFoot").addEventListener("click", e => {
@@ -352,7 +354,7 @@ function show(to) {
       top1.appendChild(hf);
     }
   }
-  goMark(body);
+  goMark(body); embeds(body);
   syncFold();
   renderPageFoot(d);
   tree();

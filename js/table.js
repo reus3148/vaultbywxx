@@ -264,7 +264,7 @@ function tcLeave() {   // 지금 칸의 글상자를 걷고 칸에 값을 적는
   if (!TC || !TC.td) return;
   const [r, c] = tcPos(TC.td);
   if (TC.ta.value !== TC.ta.dataset.was) { tcPush(); TC.rows[r].cells[c] = TC.ta.value.replace(/\r/g, "").trim().replace(/\n/g, "<br>"); }   // 칸 안의 줄바꿈(Shift+Enter)은 원문에 <br>로 적는다
-  TC.td.classList.remove("ed"); TC.td.innerHTML = tcHtml(TC.rows[r].cells[c]);
+  TC.td.classList.remove("ed"); TC.td.innerHTML = tcHtml(TC.rows[r].cells[c]); mathRun(TC.td);
   TC.td = TC.ta = null;
 }
 function tcMove(td) {
@@ -410,6 +410,7 @@ function tcCell(wrap, k) {
 function tcRender() {
   TC.n = TC.rows[0].cells.length;
   TC.wrap.querySelector("table").innerHTML = TC.rows.map((r, i) => "<tr>" + r.cells.map(v => `<${i ? "td" : "th"}>${tcHtml(v)}</${i ? "td" : "th"}>`).join("") + "</tr>").join("");
+  mathRun(TC.wrap);
 }
 function tcOp(td, op) {
   if (!td || !td.isConnected) return;

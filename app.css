@@ -228,6 +228,27 @@ body { margin: 0; background: var(--panel); color: var(--ink); font: 400 16px/1.
 .notebody .sub { margin: 6px 0 12px 6px; padding: 2px 0 6px 15px; font-weight: 400; animation: secin .2s ease; }
 .notebody .sub[hidden] { display: none; }
 
+/* 취소선 · #태그 · 수식 · 콜아웃 · 펼쳐 넣은 글(![[노트]]) */
+.notebody del { color: var(--muted); }
+.notebody .tag, .bl-hit .tag { border: 0; padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: .88em; line-height: 1.5; cursor: pointer; }
+.notebody .tag:hover { text-decoration: underline; }
+.math:not(.ok) { font: 500 14px var(--mono); color: var(--muted); white-space: pre-wrap; }   /* KaTeX를 받기 전이나 받지 못한 때: 원문 그대로 */
+.notebody div.math, .notebody span.math[data-d="1"] { display: block; margin: 10px 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+.notebody .math .katex-display { margin: 0; }
+:root { --c-note: 31, 78, 140; --c-tip: 0, 122, 117; --c-ok: 26, 127, 55; --c-warn: 176, 96, 0; --c-bad: 196, 43, 43; --c-ex: 111, 66, 193; --c-quote: 95, 104, 114; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --c-note: 134, 180, 240; --c-tip: 80, 200, 190; --c-ok: 95, 200, 120; --c-warn: 240, 170, 70; --c-bad: 245, 125, 125; --c-ex: 180, 150, 250; --c-quote: 160, 170, 180; }
+}
+:root[data-theme="dark"] { --c-note: 134, 180, 240; --c-tip: 80, 200, 190; --c-ok: 95, 200, 120; --c-warn: 240, 170, 70; --c-bad: 245, 125, 125; --c-ex: 180, 150, 250; --c-quote: 160, 170, 180; }
+.notebody .callout { --c: var(--c-note); margin: 8px 0 12px; padding: 8px 12px; border-left: 3px solid rgb(var(--c)); border-radius: 0 8px 8px 0; background: rgba(var(--c), .08); font-size: 15px; }
+.notebody .callout.hit { background: var(--hi); }
+.notebody .c-tip { --c: var(--c-tip); } .notebody .c-ok { --c: var(--c-ok); } .notebody .c-warn { --c: var(--c-warn); } .notebody .c-bad { --c: var(--c-bad); } .notebody .c-ex { --c: var(--c-ex); } .notebody .c-quote { --c: var(--c-quote); }
+.notebody .ctitle { font-weight: 600; color: rgb(var(--c)); }
+.notebody .callout.hit .ctitle { color: inherit; }
+.notebody details.callout > summary { cursor: pointer; }
+.notebody .cbody { margin-top: 4px; }
+.notebody .sub.embed { margin-left: 0; border-left: 2px solid var(--rule); }
+
 /* 페이지 하단: 하위 페이지 & Logseq식 백링크 */
 .pagefoot { width: min(100%, 860px); margin: 0 auto 96px; padding: 0 max(26px, env(safe-area-inset-right, 0px)) 24px max(26px, env(safe-area-inset-left, 0px)); }
 .pagefoot[hidden] { display: none; }
