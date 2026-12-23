@@ -76,7 +76,11 @@ async function treeOp(op, doing, done) {
   applyOp(op);
   for (const k of [...OPEN]) { if (removed.has(k)) OPEN.delete(k); else if (map.has(k)) { OPEN.delete(k); OPEN.add(map.get(k)); } }
   saveOpen(); INDEX = null; BACKLINKS = null;
-  if (hitCur && op.k === "rm") { let p = d.p; while (p && p.virt && p.p) p = p.p; cur = null; history.replaceState(null, "", hrefOf(p)); show(p); }
+  if (hitCur && op.k === "rm") {   // 보던 페이지를 지웠다: 윗 페이지로 간다. 맨 위 페이지였으면 첫 페이지로, 남은 페이지가 없으면 빈 화면으로
+    let p = d.p; while (p && p.virt && p.p) p = p.p;
+    cur = null; history.replaceState(null, "", p ? hrefOf(p) : location.pathname + location.search); show(p);
+    if (!cur) showEmpty();
+  }
   else if (cur) { history.replaceState(null, "", hrefOf(cur)); try { localStorage.setItem(KEY, slugOf(cur)); } catch (e) {} redraw(cur); retree(); }
   else retree();
 

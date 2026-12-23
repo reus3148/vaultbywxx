@@ -322,7 +322,7 @@ function show(to) {
   }
 
   cur = d;
-  document.title = d.t;
+  document.title = d.t; $("#pnav").hidden = false;   // 빈 화면(boot.js의 showEmpty)에서 첫 페이지를 만들면 아래 단추 줄이 돌아온다
   try { localStorage.setItem(KEY, d.f); } catch (e) {}
 
   const src = FILES[d.f] || "";
