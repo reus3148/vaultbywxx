@@ -2,35 +2,46 @@
 const escH = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const unH = s => s.replace(/&(amp|lt|gt|quot);/g, (_, c) => ({ amp: "&", lt: "<", gt: ">", quot: '"' }[c]));
 
-function wl(target, label) {   // [[링크]]: 본문을 지닌 문서(따로 받는 위키 문서 포함)면 단추(.wl), 아니면 글자만
+function wl(target, label, hold) {   // [[링크]]: 본문을 지닌 문서(따로 받는 위키 문서 포함)면 단추(.wl), 아니면 글자만. 여는 태그는 hold로 치워 둔다(아래 inline)
   const [n, h = ""] = unH(target).replace(/\\$/, "").split("#"), key = n.trim();
   if (!key && h.trim()) {   // [[#제목]]: 같은 문서 안의 제목으로 간다(어느 문서인지는 누를 때 정한다: find.js의 linkDoc)
-    return `<button type="button" class="wl go" data-self data-f="" data-h="${escH(h.trim())}">${label === target ? escH(h.trim()) : label}</button>`;
+    return hold(`<button type="button" class="wl go" data-self data-f="" data-h="${escH(h.trim())}">`) + (label === target ? escH(h.trim()) : label) + "</button>";
   }
   const f = LINKS[key];
   if (f && label === target && key.includes("/")) label = escH(key.split("/").pop() + (h.trim() ? "#" + h.trim() : ""));   // 이름이 겹쳐 경로로 건 링크: 화면에는 이름만
   const has = f && ((f in FILES) || (typeof WIKI === "object" && WIKI.files && WIKI.files[f]));
-  return has ? `<button type="button" class="wl" data-f="${escH(f)}" data-h="${escH(h.trim())}" aria-expanded="false">${label}</button>` : label;
+  return has ? hold(`<button type="button" class="wl" data-f="${escH(f)}" data-h="${escH(h.trim())}" aria-expanded="false">`) + label + "</button>" : label;
 }
 
+// 한 줄 안의 꾸밈. 코드와, 속성이 달린 태그(그림·링크·단추)는 만드는 대로 치워 두고 자리표(\x02번호\x03)만 남겼다가 맨 끝에 되돌린다.
+// 그래야 뒤의 규칙이 이미 만든 태그의 속성(alt·href·data-h) 안을 다시 고쳐 태그를 깨뜨리지 못한다(alt 속의 주소가 링크로 바뀌며 속성이 새어 나왔다).
+// 속성에 넣을 글은 bare로 자리표와 태그를 걷어 낸 글자만 쓴다
 function inline(s) {
-  s = escH(s).replace(/&lt;br\s*\/?&gt;/gi, "<br>");
+  const keep = [], hold = h => "\x02" + (keep.push(h) - 1) + "\x03";
+  const back = t => t.replace(/\x02(\d+)\x03/g, (_, i) => keep[i]), bare = t => back(t).replace(/<[^>]*>/g, "");
+  const url = u => bare(u).replace(/\\([~_#])/g, "$1");
+  s = escH(String(s ?? "").replace(/[\x02\x03]/g, "")).replace(/&lt;br\s*\/?&gt;/gi, "<br>");
+  s = s.replace(/`([^`]+)`/g, (_, c) => hold("<code>" + c + "</code>"));   // 코드 먼저: 코드 안의 **·==·[[ ]]·주소는 글자 그대로 둔다
   s = s.replace(/!\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, f, l) => {
-    f = f.trim().replace(/\\$/, ""); l = (l || "").trim();
+    f = bare(f).trim().replace(/\\$/, ""); l = bare(l || "").trim();
     if (!/\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(f)) return `<i class="img">(첨부 ${f})</i>`;
     const w = /^\d+$/.test(l) ? ` style="width:${l}px"` : "";
-    return `<img class="pic" src="img/${encodeURIComponent(unH(f).split("/").pop())}" alt="${w || !l ? f : l}" loading="lazy"${w}>`;
+    return hold(`<img class="pic" src="img/${encodeURIComponent(unH(f).split("/").pop())}" alt="${w || !l ? f : l}" loading="lazy"${w}>`);
   });
-  s = s.replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, (_, t, l) => wl(t, l)).replace(/\[\[([^\]]+)\]\]/g, (_, t) => wl(t, t));
-  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, u) => {
+    alt = bare(alt); u = url(u);
+    if (/^https?:/i.test(u)) return hold(`<img class="pic ext" src="${u}" alt="${alt}" loading="lazy">`);
+    let p = unH(u); try { p = decodeURIComponent(p); } catch (e) {}
+    return hold(`<img class="pic" src="img/${encodeURIComponent(p.split("/").pop())}" alt="${alt}" loading="lazy">`);
+  });
+  s = s.replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, (_, t, l) => wl(bare(t), l, hold)).replace(/\[\[([^\]]+)\]\]/g, (_, t) => wl(bare(t), t, hold));
+  s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_, l, u) => hold(`<a href="${url(u)}" target="_blank" rel="noopener">`) + l + "</a>");
   s = s.replace(/==(.+?)==/g, "<mark>$1</mark>");
   s = s.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?![\w*])/g, "$1<em>$2</em>");
-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, u) => /^https?:/i.test(u) ? `<img class="pic ext" src="${u}" alt="${alt}" loading="lazy">` : `<img class="pic" src="img/${encodeURIComponent((() => { try { return decodeURIComponent(unH(u)); } catch (e) { return unH(u); } })().split("/").pop())}" alt="${alt}" loading="lazy">`);
-  s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  s = s.replace(/(^|[^"'>])(https?:\/\/[^\s<]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
-  s = s.replace(/\[\^([^\]\s]+)\]:?/g, '<sup class="fn">$1</sup>');
   s = s.replace(/\\([~_#])/g, "$1");
-  return s;
+  s = s.replace(/(^|[^"'>\x03])(https?:\/\/[^\s<\x02]+)/g, (_, p, u) => p + hold(`<a href="${u}" target="_blank" rel="noopener">${u}</a>`));
+  s = s.replace(/\[\^([^\]\s]+)\]:?/g, '<sup class="fn">$1</sup>');
+  return back(s);
 }
 
 function renderMd(src) {
