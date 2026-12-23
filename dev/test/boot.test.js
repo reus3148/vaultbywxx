@@ -133,6 +133,6 @@ it("앱 파일은 나란히 받고(한 번씩만) 순서대로 실행한다", BA
   await v.page.route("**/js/md.js*", async r => { await new Promise(ok => setTimeout(ok, 400)); early = v.sent(/^GET \/js\/boot\.js/) > 0; await r.continue(); });
   await v.open("대문");
   assert.ok(early, "첫 파일을 기다리는 동안 마지막 파일도 받기 시작했다");
-  for (const n of ["md", "nav", "find", "edit", "table", "complete", "tree", "menu", "img", "boot"]) assert.equal(v.sent(new RegExp("^GET /js/" + n + "\\.js")), 1, n + ".js");
+  for (const n of ["md", "nav", "find", "merge", "edit", "table", "complete", "tree", "menu", "img", "boot"]) assert.equal(v.sent(new RegExp("^GET /js/" + n + "\\.js")), 1, n + ".js");
   assert.ok((await v.page.innerText("#noteBody")).includes("할 일"));
 });

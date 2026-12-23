@@ -56,6 +56,13 @@ function syncEdit() {
   $("#swNew").hidden = !ok || !!(cur && cur.root && cur.root.journal);
 }
 
+const CLASH = n => "같은 곳을 다른 곳에서도 고쳐서 두 글을 다 넣었어요" + (n > 1 ? "(" + n + "곳)" : "") + ". 고른 부분이 쓰던 글, 그 바로 위가 다른 곳에서 고친 글이에요. 다듬어 저장해 주세요.";
+function pickShow([a, b]) {   // 글상자의 그 부분을 고르고, 보이는 데로 옮긴다(골라도 글상자가 저절로 거기까지 가지는 않는다)
+  const v = ta.value; if (a > v.length) return;
+  ta.value = v.slice(0, a); const y = ta.scrollHeight; ta.value = v;
+  ta.setSelectionRange(a, Math.min(b, v.length)); ta.scrollTop = Math.max(0, y - ta.clientHeight / 2);
+}
+
 function place(whole) {
   const L = ED.raw.split("\n");
   const r = !whole && ED.secLine != null ? sectionByCleanLine(ED.raw, ED.secLine) : null;
@@ -68,8 +75,19 @@ function place(whole) {
   // 같은 판(sha)에서 쓴 초안인데 그때의 본문이 지금 섹션과 다르면 다른 섹션의 초안이다: 되살리지 않는다
   const mine = dr && typeof dr.text === "string" && !(dr.sha === ED.sha && typeof dr.base === "string" && dr.base !== ED.base);
   const use = mine && trimEnd(dr.text) !== trimEnd(ED.base), stale = use && dr.sha !== ED.sha;
-  ta.value = use ? dr.text : ED.base;
-  eStat(stale ? "저장하지 못한 글을 되살렸어요. 그 사이 원문이 바뀌었으니 확인 뒤 저장해 주세요." : use ? "저장하지 않은 글을 되살렸어요" : "", stale);
+  let val = use ? dr.text : ED.base, note = stale ? "저장하지 못한 글을 되살렸어요. 그 사이 원문이 바뀌었으니 확인 뒤 저장해 주세요." : use ? "저장하지 않은 글을 되살렸어요" : "";
+  ED.pick = use && Array.isArray(dr.pick) ? dr.pick : null;   // 저장하다 합치지 못해 두 글을 다 넣어 둔 초안(edSave): 편집 창이 그 자리를 골라 보인다
+  if (stale && !ED.pick && typeof dr.base === "string" && dr.base !== ED.base) {
+    // 낡은 원문 위에 쓴 초안이다: 그대로 저장하면 그 사이 다른 곳에서 고친 것이 지워진다. 그때의 원문(dr.base)을 바탕으로 지금 원문과 합친다
+    const m = merge3(dr.base, dr.text, ED.base);
+    val = m.text.replace(/\n$/, "");
+    if (m.clash.length) ED.pick = clashPick(m);
+    else if (trimEnd(val) === trimEnd(ED.base)) { val = ED.base; note = ""; try { localStorage.removeItem(ED.key); } catch (e) {} }   // 쓰던 것이 이미 원문에 다 들어 있다
+    else note = "저장하지 못한 글을 되살려, 그 사이 바뀐 원문에 합쳤어요. 확인 뒤 저장해 주세요.";
+  }
+  if (ED.pick) note = CLASH(ED.pick[2]);
+  ta.value = val;
+  eStat(note, stale || !!ED.pick);
   $("#eTitle").textContent = ED.d.t + (ED.whole ? "" : " › " + (L[ED.a] || "").replace(/^#+\s*/, ""));
   const wb = $('#eTools [data-t="whole"]');
   wb.hidden = ED.secLine == null;
@@ -114,6 +132,7 @@ async function edOpen(secLine = null) {
   const endPos = atEnd ? ta.value.length : 0;
   ta.setSelectionRange(endPos, endPos);
   ta.scrollTop = atEnd ? ta.scrollHeight : 0;
+  if (ED.pick) pickShow(ED.pick);
 }
 
 function edClose(force) {
@@ -141,24 +160,55 @@ async function edSave() {
   if (d.virt) { delete d.virt; TITLE_CNT = null; }
   FILES[d.f] = shown; INDEX = null; BACKLINKS = null;
   ED.done = true; edClose(true);
-  tqPush({ done: "저장됨", ui: uiSnap(), run: async () => {
-    const { r, j } = await putFile(path, text, sha);
-    if (r && r.ok && j && !j.error) {
+  // 그 사이 다른 곳에서 이 파일이 바뀌어 있으면(409) 새 원문을 받아 세 글을 합친다(merge.js): 내가 연 때의 원문(rawBefore), 내가 쓴 글(text), 지금 원문.
+  // 서로 다른 곳을 고쳤으면 합친 글을 새 판 위에 다시 보내고, 같은 곳을 서로 다르게 고쳤으면 두 글을 다 넣은 초안으로 편집 창을 다시 연다
+  let send = text, at = sha, mix = null;   // 다시 보낼 글과 그 판(연결이 끊겨 처음부터 다시 돌 때도 이어 쓴다). mix = 합쳤으면 그 글
+  const job = { done: "저장됨", ui: uiSnap(), run: async () => {
+    const saved = () => {
       try { localStorage.removeItem(key); } catch (e) {}
-      if (BY_F.get(d.f) === d) keepSaved(d.f, text);
-      if (typeof imgSync === "function") imgSync(d.f, rawBefore, text);
+      if (BY_F.get(d.f) === d) {
+        keepSaved(d.f, send);
+        if (mix != null) {   // 화면의 글에도 그쪽에서 고친 것을 넣는다. 저장한 뒤에 화면에서 더 고친 것(체크·표 칸)이 있으면 그것과 또 합친다
+          const t = FILES[d.f], m2 = t === shown ? null : merge3(shown, t, mix), next = !m2 ? clean(mix) : m2.clash.length ? null : m2.text;
+          if (next != null && next !== t) {
+            FILES[d.f] = next; INDEX = null; BACKLINKS = null;
+            if (cur === d) { if (ED && ED.d === d) ED.done = true; else if (typeof TC !== "undefined" && TC) TCSTALE = true; else redraw(d); }
+          }
+          job.done = "저장됨 · 다른 곳에서 고친 것과 합쳤어요";
+        }
+      }
+      if (typeof imgSync === "function") imgSync(d.f, rawBefore, mix == null ? text : text + "\n" + mix);   // 합쳤으면: 내가 뺐고 합친 글에도 없는 그림만 지운다
       return {};
+    };
+    let j = null, clash = null;
+    for (let n = 0; ; n++) {
+      const p = await putFile(path, send, at); j = p.j;
+      if (p.r && p.r.ok && j && !j.error) return saved();
+      if (j && j.net) return { net: true };   // 연결이 끊겼다: 화면의 글과 초안은 그대로 두고, 이어지면 다시 보낸다(tree.js의 tqRun)
+      if (!(p.r && p.r.status === 409 && j && j.conflict) || n > 2) break;
+      const g = await getFile(path);
+      if (g.j && g.j.net) return { net: true };
+      if (!g.r || !g.r.ok || typeof g.j.text !== "string" || !g.j.sha) break;
+      const m = merge3(sha ? rawBefore : "", text, g.j.text);   // 없던 파일을 만들려던 것이면(sha 없음) 둘 다 빈 글에서 시작한 것이다
+      if (m.clash.length) { clash = { m, sha: g.j.sha }; break; }
+      send = mix = m.text; at = g.j.sha;
+      if (m.text === g.j.text.replace(/\r\n/g, "\n")) return saved();   // 내가 고친 것이 이미 다 들어 있다: 보낼 것이 없다
     }
-    if (j && j.net) return { net: true };   // 연결이 끊겼다: 화면의 글과 초안은 그대로 두고, 이어지면 다시 보낸다(tree.js의 tqRun)
     // 저장 실패: 다른 동작은 그대로 두고 이 글만 되돌린 뒤, 쓰던 글을 편집 창에 되살린다
     const msg = (j && j.error) || ("저장하지 못했어요.");
+    if (clash) try {   // 합치지 못했다: 두 글을 다 넣은 글을 파일 전체의 초안으로 둔다(place가 그것으로 열고, 내 글의 자리를 골라 보인다)
+      const wk = "mdv:draft:" + d.f + ".md";
+      if (key !== wk) localStorage.removeItem(key);
+      localStorage.setItem(wk, JSON.stringify({ sha: clash.sha, text: clash.m.text.replace(/\n$/, ""), pick: clashPick(clash.m) }));
+    } catch (e) {}
     if (BY_F.get(d.f) === d && FILES[d.f] === shown) { FILES[d.f] = before; if (wasVirt) { d.virt = 1; TITLE_CNT = null; } INDEX = null; BACKLINKS = null; }
     setTimeout(async () => {
-      if (cur === d && $("#edit").hidden) { redraw(d); await edOpen(secLine); eStat(msg + " 쓰던 글을 되살렸어요. 확인 뒤 다시 저장해 주세요.", true); }
-      else { if (cur === d) redraw(d); bStat("'" + d.t + "' " + msg + " 그 페이지에서 연필을 누르면 쓰던 글이 되살아나요.", true, true); }
+      if (cur === d && $("#edit").hidden) { redraw(d); await edOpen(clash ? null : secLine); if (!clash) eStat(msg + " 쓰던 글을 되살렸어요. 확인 뒤 다시 저장해 주세요.", true); }
+      else { if (cur === d) redraw(d); bStat("'" + d.t + "' " + (clash ? "같은 곳을 다른 곳에서도 고쳐서 저장하지 못했어요." : msg) + " 그 페이지에서 연필을 누르면 쓰던 글이 되살아나요.", true, true); }
     }, 0);
     return { quiet: true };
-  } });
+  } };
+  tqPush(job);
 }
 
 ta.addEventListener("input", () => {

@@ -30,16 +30,106 @@ it("편집: 섹션만 열어 고치면 그 섹션만 바뀐다", BASE, async v =
   assert.equal(v.show("대문.md"), HOME.replace("- 글 A\n", "- 고친 A\n- 한 줄 더\n"));
 });
 
-it("편집: 다른 곳에서 먼저 바뀐 파일은 덮어쓰지 않고, 쓰던 글을 되살린다", BASE, async v => {
-  await v.open("셋"); const n0 = v.log().length;
-  await v.edit("- 내가 쓴 글");
-  await v.put("셋.md", "- 다른 기기가 먼저 쓴 글\n");
+// 저장하려는데 그 사이 다른 곳에서 파일이 바뀌어 있을 때(js/edit.js의 edSave, js/merge.js)
+const drafts = v => v.page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("mdv:draft:")));
+const editor = v => v.page.evaluate(() => { const t = document.querySelector("#eText"); return { open: !document.querySelector("#edit").hidden, text: t.value, picked: t.value.slice(t.selectionStart, t.selectionEnd), top: t.scrollTop, stat: document.querySelector("#eStat").textContent }; });
+
+it("편집: 그 사이 다른 곳에서 다른 데를 고쳤으면 두 쪽을 합쳐 저장한다(파일 전체 · 섹션)", BASE, async v => {
+  await v.open("대문"); const n0 = v.log().length;
+  // 파일 전체를 열어 섹션 A의 글을 고치는 사이, 다른 기기가 섹션 B의 글을 고치고 맨 위 목록에 한 줄을 넣었다
+  await v.edit(HOME.replace("- 글 A", "- 내가 고친 A"));
+  const THEIRS = HOME.replace("- 글 B", "- 그쪽이 고친 B").replace("- [[둘]]\n", "- [[둘]]\n- 그쪽이 넣은 줄\n"), BOTH = THEIRS.replace("- 글 A", "- 내가 고친 A");
+  await v.put("대문.md", THEIRS);
+  await v.page.click("#eSave"); await v.idle();
+  assert.equal(v.show("대문.md"), BOTH);
+  assert.deepEqual(added(v, n0), ["seed", "편집: 대문"]);
+  assert.match(await v.toast(), /다른 곳에서 고친 것과 합쳤어요/);
+  assert.equal((await editor(v)).open, false);
+  assert.deepEqual(await drafts(v), []);
+  assert.equal(await v.page.evaluate(() => FILES["대문"]), BOTH);
+  assert.match(await v.page.evaluate(() => document.querySelector("#noteBody").textContent), /그쪽이 넣은 줄/);   // 화면에도 그쪽에서 고친 것이 보인다
+
+  // 섹션 A만 열어 고치는 사이, 다른 기기가 위에 줄을 넣고(섹션이 아래로 밀린다) 섹션 B를 또 고쳤다
+  await v.edit("## 섹션 A\n\n- 다시 고친 A\n- 한 줄 더", "섹션 A");
+  const THEIRS2 = BOTH.replace("- [[하나]]", "- 맨 위에 넣은 줄\n- [[하나]]").replace("- 그쪽이 고친 B", "- 그쪽이 또 고친 B");
+  await v.put("대문.md", THEIRS2);
+  await v.page.click("#eSave"); await v.idle();
+  assert.equal(v.show("대문.md"), THEIRS2.replace("- 내가 고친 A\n", "- 다시 고친 A\n- 한 줄 더\n"));
+  assert.deepEqual(added(v, n0), ["seed", "편집: 대문", "seed", "편집: 대문"]);
+  assert.equal(v.reloads(), 0);
+});
+
+it("편집: 같은 자리에 둘 다 줄을 더했으면 둘 다 둔다(다른 곳의 것 먼저)", BASE, async v => {
+  await v.open("셋"); const n0 = v.log().length, SET = BASE["셋.md"];
+  await v.edit(SET + "- 내가 더한 줄");
+  await v.put("셋.md", SET + "- 그쪽이 더한 줄\n");
+  await v.page.click("#eSave"); await v.idle();
+  assert.equal(v.show("셋.md"), SET + "- 그쪽이 더한 줄\n- 내가 더한 줄\n");
+  assert.deepEqual(added(v, n0), ["seed", "편집: 셋"]);
+  assert.equal((await editor(v)).open, false);
+});
+
+const LONG = "# 긴 글\n\n" + Array.from({ length: 300 }, (_, i) => "- 줄 " + i + "\n").join("");
+it("편집: 같은 줄을 다른 곳에서도 고쳤으면 덮어쓰지 않고, 두 글을 다 넣어 편집 창을 다시 연다", { ...BASE, "긴 글.md": LONG }, async v => {
+  await v.open("긴 글"); const n0 = v.log().length;
+  await v.edit(LONG.replace("- 줄 250\n", "- 내가 고친 250\n").replace("- 줄 10\n", "- 내가 고친 10\n"));
+  const THEIRS = LONG.replace("- 줄 250\n", "- 그쪽이 고친 250\n").replace("- 줄 100\n", "- 그쪽이 고친 100\n");
+  await v.put("긴 글.md", THEIRS);
   await v.page.click("#eSave"); await v.idle();
   await v.page.waitForSelector("#eText:not([disabled])");   // 편집 창이 다시 열린다
-  assert.equal(await v.page.inputValue("#eText"), "- 내가 쓴 글");
-  assert.match(await v.page.innerText("#eStat"), /되살렸어요/);
-  assert.equal(v.show("셋.md"), "- 다른 기기가 먼저 쓴 글\n");
+  // 합칠 수 있는 데(10번·100번 줄)는 합쳐져 있고, 부딪친 줄은 그쪽 것 아래에 내 것이 골라져 보인다
+  const MIX = THEIRS.replace("- 줄 10\n", "- 내가 고친 10\n").replace("- 그쪽이 고친 250\n", "- 그쪽이 고친 250\n- 내가 고친 250\n");
+  let e = await editor(v);
+  assert.equal(e.text + "\n", MIX);
+  assert.equal(e.picked, "- 내가 고친 250");
+  assert.ok(e.top > 1000, "고른 데까지 글상자가 내려가 있다: " + e.top);
+  assert.match(e.stat, /두 글을 다 넣었어요/);
+  assert.equal(v.show("긴 글.md"), THEIRS);
   assert.deepEqual(added(v, n0), ["seed"]);
+
+  await v.page.fill("#eText", MIX.replace("- 그쪽이 고친 250\n", "")); await v.page.click("#eSave"); await v.idle();   // 다듬어 저장한다
+  assert.equal(v.show("긴 글.md"), MIX.replace("- 그쪽이 고친 250\n", ""));
+  assert.deepEqual(added(v, n0), ["seed", "편집: 긴 글"]);
+  assert.equal((await editor(v)).open, false);
+  assert.deepEqual(await drafts(v), []);
+  assert.equal(v.reloads(), 0);
+});
+
+it("편집: 쓰다 만 글(초안)을 되살릴 때 그 사이 원문이 바뀌어 있으면 합쳐서 보여 준다", BASE, async v => {
+  const fresh = () => v.page.waitForFunction(() => typeof READONLY !== "undefined" && !READONLY && typeof WALLOK !== "undefined" && WALLOK && !!cur);
+  await v.open("대문"); const n0 = v.log().length;
+  await v.edit(HOME.replace("- 글 A", "- 쓰다 만 A"));   // 저장하지 않고 탭을 닫는다
+  const THEIRS = HOME.replace("- 글 B", "- 그쪽이 고친 B");
+  await v.put("대문.md", THEIRS);
+  await v.open("대문"); await v.page.waitForTimeout(400); await fresh();
+  await v.page.click("#editBtn"); await v.page.waitForSelector("#eText:not([disabled])");
+  const e = await editor(v);
+  assert.equal(e.text + "\n", THEIRS.replace("- 글 A", "- 쓰다 만 A"));
+  assert.match(e.stat, /그 사이 바뀐 원문에 합쳤어요/);
+  await v.page.click("#eSave"); await v.idle();
+  assert.equal(v.show("대문.md"), THEIRS.replace("- 글 A", "- 쓰다 만 A"));
+  assert.deepEqual(added(v, n0), ["seed", "편집: 대문"]);
+});
+
+it("편집: 합치는 도중에 연결이 끊기거나 대답을 못 받아도 한 번만 저장된다", BASE, async v => {
+  await v.open("대문"); const n0 = v.log().length;
+  const THEIRS = HOME.replace("- 글 B", "- 그쪽이 고친 B"), BOTH = THEIRS.replace("- 글 A", "- 내가 고친 A");
+  // 새 원문을 받으러 가는 첫 요청이 닿지 못하고, 합친 글을 보낸 요청은 닿았지만 대답이 돌아오지 못한다
+  let gets = 0, puts = 0, on = false;
+  await v.page.route("**/contents/**", async (route, req) => {
+    if (!on) return route.continue();
+    if (req.method() === "GET" && !gets++) return route.abort("internetdisconnected");
+    if (req.method() === "PUT" && ++puts === 3) { await route.fetch(); return route.abort("connectionreset"); }   // 1·2번째는 옛 판이라 거절된다(끊기기 전과 뒤)
+    return route.continue();
+  });
+  await v.edit(HOME.replace("- 글 A", "- 내가 고친 A"));
+  await v.put("대문.md", THEIRS);
+  on = true; await v.page.click("#eSave"); await v.idle();
+  assert.equal(v.show("대문.md"), BOTH);
+  assert.deepEqual(added(v, n0), ["seed", "편집: 대문"]);
+  assert.ok(puts >= 4, "대답을 못 받은 뒤 다시 보냈다: " + puts);
+  assert.equal(await v.page.evaluate(() => FILES["대문"]), BOTH);
+  assert.equal((await editor(v)).open, false);
   assert.equal(v.reloads(), 0);
 });
 
