@@ -48,6 +48,18 @@ function jump(r) {
   requestAnimationFrame(() => { el.scrollIntoView({ block: "center" }); el.classList.add("hit"); setTimeout(() => el.classList.remove("hit"), 1800); });
 }
 
+// 지금 문서의 원문 i번째 줄을 그린 것. 제 것이 따로 없는 줄(코드 블록·인용문의 둘째 줄부터)은 그 줄을 담은 바로 앞의 것
+function lineEl(d, i) {
+  if (d !== cur) return null;
+  let best = null;
+  for (const el of body.querySelectorAll("[data-line]")) {
+    if (el.matches("input") || el.closest(".sub")) continue;   // 체크박스는 제 줄(li)이 따로 있고, 펼쳐 넣은 글은 다른 문서의 줄이다
+    const k = +el.dataset.line;
+    if (k <= i && (!best || k > +best.dataset.line)) best = el;
+  }
+  return best;
+}
+
 function locate(r) {
   if (r.d !== cur) { history.pushState(null, "", hrefOf(r.d)); show(r.d); }
   if (r.i < 0) { scrollTo(0, 0); return null; }
