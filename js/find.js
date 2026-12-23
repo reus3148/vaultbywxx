@@ -1,5 +1,5 @@
 // 전체 볼트 검색(위키 지연 로딩 연동) · [[위키링크]] 이동 · 제목·불릿 토글 · 섹션/표 편집 연결
-let INDEX = null, HITS = [];
+let INDEX = null, HITS = [], FSEL = 0, FLAST = null;   // FSEL = 고른 결과(방향키·마우스), FLAST = 마지막으로 그린 것(찾는 글과 그때의 색인)
 
 function index() {
   INDEX = [];
@@ -21,10 +21,13 @@ function index() {
 }
 
 function find(q) {
-  q = q.replace(/\s+/g, ""); const list = $("#findList"); HITS = [];
-  if (!q) { list.innerHTML = ""; return; }
+  q = q.replace(/\s+/g, ""); const list = $("#findList");
+  if (!q) { HITS = []; FLAST = null; list.innerHTML = ""; findPick(0); return; }
   if (!WALLOK) wikiAll().then(ok => { const v = $("#findIn").value; if (ok && v.replace(/\s+/g, "")) find(v); });
   if (!INDEX) index();
+  if (FLAST && FLAST.q === q && FLAST.index === INDEX) return;   // 같은 글, 같은 색인이다(빈칸만 쳤거나 한글 조합이 끝나며 input이 한 번 더 왔다): 고른 줄을 그대로 둔다
+  const was = FLAST && FLAST.q === q ? HITS[FSEL] : null;   // 같은 글로 다시 찾는다(나머지 글이 도착했다): 고른 줄이 새 결과에도 있으면 그대로 고른다
+  FLAST = { q, index: INDEX };
   const re = new RegExp([...q].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*"), "i");
   HITS = INDEX.filter(r => re.test(r.t)).sort((a, b) => a.k - b.k);
   const cut = r => {
@@ -33,9 +36,21 @@ function find(q) {
   };
   list.innerHTML = HITS.length ? HITS.slice(0, 80).map((r, k) => {
     const docPath = r.d.root && r.d.root.journal ? "저널 › " + r.d.t : chainOf(r.d).map(x => x.t).join(" › ");
-    return `<a href="#" data-k="${k}"><small>${escH([docPath, r.p].filter(Boolean).join(" › "))}</small>${cut(r)}</a>`;
+    return `<a href="#" role="option" id="fh${k}" data-k="${k}"><small>${escH([docPath, r.p].filter(Boolean).join(" › "))}</small>${cut(r)}</a>`;
   }).join("") : "<small>결과 없음</small>";
-  list.scrollTop = 0;
+  const keep = was ? HITS.slice(0, 80).findIndex(r => r.d === was.d && r.i === was.i) : -1;
+  list.scrollTop = 0; findPick(Math.max(0, keep), keep > 0);
+}
+// 결과 가운데 k번째를 고른다(끝에서 넘어가면 처음으로 돈다). Enter는 고른 것으로 간다. show = 목록을 굴려 그 줄이 보이게 한다
+function findPick(k, show) {
+  const list = $("#findList"), rows = list.querySelectorAll("a[data-k]"), n = rows.length;
+  FSEL = n ? ((k % n) + n) % n : 0;
+  rows.forEach((a, i) => { a.classList.toggle("on", i === FSEL); a.setAttribute("aria-selected", String(i === FSEL)); });
+  for (const el of [$("#findIn"), list]) n ? el.setAttribute("aria-activedescendant", rows[FSEL].id) : el.removeAttribute("aria-activedescendant");
+  $("#findIn").setAttribute("aria-expanded", String(n > 0));
+  if (!show || !n) return;
+  const r = rows[FSEL].getBoundingClientRect(), L = list.getBoundingClientRect();   // 목록만 굴린다(scrollIntoView는 바깥까지 굴릴 수 있다)
+  if (r.top < L.top) list.scrollTop -= L.top - r.top; else if (r.bottom > L.bottom) list.scrollTop += r.bottom - L.bottom;
 }
 
 function jump(r) {
@@ -98,9 +113,9 @@ function findOpen(on, q) {   // q를 주면 그 글로 바로 찾는다(#태그�
   const p = $("#find"), box = $("#findIn");
   if (p.hidden === on) {
     p.hidden = !on; if ($("#findBtn")) $("#findBtn").setAttribute("aria-expanded", String(on));
-    if (on) { p.style.setProperty("--poptop", $(".bar").getBoundingClientRect().bottom + 6 + "px"); if (q == null) { box.focus(); box.select(); } }
+    if (on) { p.style.setProperty("--poptop", $(".bar").getBoundingClientRect().bottom + 6 + "px"); if (q == null) { box.focus(); box.select(); findPick(0, true); } }   // 다시 열면 첫 결과부터
   }
-  if (on && q != null) { box.value = q; find(q); }
+  if (on && q != null) { box.value = q; find(q); $("#findList").focus({ preventScroll: true }); }   // 초점은 목록에: 방향키·Enter가 바로 듣는다
 }
 
 // ![[노트]] · ![[노트#제목]]: 그 글(제목을 적었으면 그 제목 아래만)을 그 자리에 펼쳐 넣는다. 고칠 수는 없다(읽기만).
@@ -138,7 +153,21 @@ function embeds(root) {
 }
 
 $("#findIn").addEventListener("input", e => find(e.target.value));
-$("#findIn").addEventListener("keydown", e => { if (e.key === "Enter" && HITS[0]) { e.preventDefault(); jump(HITS[0]); } });
+// ↑↓로 결과를 고르고 Enter로 간다(입력 칸에서도, 태그를 눌러 연 목록에서도). Tab으로 간 줄에서의 Enter는 그 줄이 받는다
+$("#find").addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || !HITS.length) return;
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.shiftKey) {
+    if (e.isComposing) return;   // 한글을 조합하던 중의 방향키는 조합을 끝내는 데 쓰이고 한 번 더 온다(크롬): 두 줄씩 가지 않게 그 첫 번은 흘린다
+    e.preventDefault(); findPick(FSEL + (e.key === "ArrowDown" ? 1 : -1), true);
+  } else if (e.key === "Enter" && !e.target.closest("a[data-k]")) { e.preventDefault(); jump(HITS[FSEL]); }
+});
+// 마우스를 올린 줄이 고른 줄이 된다. 마우스를 실제로 움직였을 때만이다: 가만히 둔 마우스 밑으로 목록이 나타나거나 굴러가도(브라우저가 그때도 mousemove를 낸다) 고른 줄을 빼앗지 않는다
+let FMX = -1, FMY = -1;
+addEventListener("mousemove", e => {
+  const moved = e.clientX !== FMX || e.clientY !== FMY; FMX = e.clientX; FMY = e.clientY;
+  const a = moved && e.target.closest ? e.target.closest("#findList a[data-k]") : null;
+  if (a && +a.dataset.k !== FSEL) findPick(+a.dataset.k);
+}, true);
 $("#findList").addEventListener("click", e => { const a = e.target.closest("a[data-k]"); if (!a) return; e.preventDefault(); jump(HITS[+a.dataset.k]); });
 
 body.addEventListener("click", e => {

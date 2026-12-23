@@ -3,6 +3,9 @@
 // 설정(저장소·토큰)은 이 기기의 localStorage에만 둔다.
 "use strict";
 const $ = s => document.querySelector(s), enc = encodeURIComponent;
+// 다른 사이트가 이 앱을 iframe에 넣어 누름을 가로채지 못하게, 틀 안에서는 앱을 시작하지 않는다(화면을 그리지도, GitHub에 묻지도 않는다).
+// Vercel에서는 서버가 응답 헤더로 먼저 막는다(vercel.json의 frame-ancestors — <meta>의 CSP로는 못 한다). 헤더를 달 수 없는 정적 호스팅(GitHub Pages)에서는 여기서 막는다
+let FRAMED = true; try { FRAMED = self !== top; } catch (e) {}
 
 const CFG_KEY = "mdv:cfg", AUTH_KEY = "mdv:auth", VAULTS_KEY = "mdv:vaults";
 const jget = k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } };
@@ -10,7 +13,7 @@ const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); retur
 // GitHub 로그인에서 돌아온 길: 토큰은 주소의 # 뒤에 실려 온다(서버 기록에 남지 않는다). 읽고 바로 주소에서 지운다
 let AUTHERR = "";
 (() => {
-  const m = /^#(auth|autherr)=(.+)$/.exec(location.hash); if (!m) return;
+  const m = !FRAMED && /^#(auth|autherr)=(.+)$/.exec(location.hash); if (!m) return;
   history.replaceState(null, "", location.pathname);
   if (m[1] === "autherr") { try { AUTHERR = decodeURIComponent(m[2]); } catch (e) { AUTHERR = "?"; } return; }
   try { const t = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[2].replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)))); if (t && typeof t.token === "string") jset(AUTH_KEY, t); } catch (e) {}
@@ -539,6 +542,13 @@ function vaultMenu(open) {
 }
 
 addEventListener("DOMContentLoaded", () => {
+  if (FRAMED) {
+    document.body.textContent = "";
+    const p = document.createElement("p"), a = document.createElement("a");
+    p.style.cssText = "margin:24px;font:500 15px/1.6 system-ui,sans-serif"; p.textContent = "mdvault는 다른 페이지 안에서는 열리지 않아요. ";
+    a.href = location.href.split("#")[0]; a.target = "_blank"; a.rel = "noopener"; a.textContent = "새 탭에서 열기"; p.append(a); document.body.append(p);
+    return;
+  }
   const el = $("#setup"), f = el.querySelector("form");
   f.addEventListener("submit", e => {
     e.preventDefault();
@@ -579,7 +589,7 @@ const SCRIPTS = ["md", "nav", "find", "merge", "edit", "table", "complete", "tre
 const scriptSrc = n => "js/" + n + ".js?v=" + APPV;
 // 앱 파일은 나란히 받고, 실행은 적힌 순서대로 한다(async = false)
 const loadScripts = () => Promise.all(SCRIPTS.map(n => new Promise((ok, no) => { const s = document.createElement("script"); s.src = scriptSrc(n); s.async = false; s.onload = ok; s.onerror = no; document.body.appendChild(s); })));
-const APPV = "11";
+const APPV = "12";
 
 // ---- 폴더 목록 ----
 // 받은 목록(글·그림의 경로와 sha)을 기기에 둔다(mdv:tree). 다음에 열 때는 그것으로 먼저 열고(boot), 인터넷이 없을 때도 그것으로 연다.

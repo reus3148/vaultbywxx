@@ -136,3 +136,37 @@ it("앱 파일은 나란히 받고(한 번씩만) 순서대로 실행한다", BA
   for (const n of ["md", "nav", "find", "merge", "edit", "table", "complete", "tree", "menu", "img", "boot"]) assert.equal(v.sent(new RegExp("^GET /js/" + n + "\\.js")), 1, n + ".js");
   assert.ok((await v.page.innerText("#noteBody")).includes("할 일"));
 });
+
+// 다른 사이트의 iframe 안에서는 앱을 시작하지 않는다(js/gh.js의 FRAMED). Vercel에서는 vercel.json의 헤더가 먼저 막는다
+it("다른 페이지의 틀(iframe) 안에서는 열리지 않는다", { "대문.md": "# 대문\n\n- 비밀 글\n" }, async v => {
+  const { page } = v;
+  await v.open("대문");   // 이 기기에는 설정(토큰)과 지난번 목록이 있다
+  const sent = [], seen = r => { if (/\/__gh\/|\/api\//.test(r.url())) sent.push(r.method() + " " + r.url().slice(v.url.length)); };
+  // 바깥 페이지는 다른 출처(localhost)의 것이다: 시험 서버가 내주는 아무 응답이나 열고, 그 문서에 틀을 넣는다
+  const outer = v.url.replace("127.0.0.1", "localhost") + "/api/auth";
+  await page.route(outer, r => r.continue()); await page.goto(outer); page.on("request", seen);
+  await page.setContent(`<iframe id="f" src="${v.url}/#${encodeURIComponent("대문")}" style="width:600px;height:400px"></iframe>`);
+  assert.notEqual(await page.evaluate(() => location.origin), v.url);
+  const f = page.frameLocator("#f");
+  await f.getByText("다른 페이지 안에서는 열리지 않아요").waitFor();
+  await page.waitForTimeout(500);
+  const frame = page.frames().find(x => x.url().startsWith(v.url));
+  assert.equal(await frame.evaluate(() => document.body.textContent.trim()), "mdvault는 다른 페이지 안에서는 열리지 않아요. 새 탭에서 열기");   // 글도, 목록도, 설정 화면도 없다
+  assert.equal(await frame.evaluate(() => document.querySelectorAll("#tree, #noteBody, #setup, form, input, button").length), 0);
+  assert.deepEqual(sent, []);   // GitHub에도, 로그인 창구에도 아무것도 보내지 않았다
+  assert.equal(await frame.evaluate(() => { const a = document.querySelector("a"); return [new URL(a.href).pathname, new URL(a.href).hash, a.target, a.rel].join(" "); }), "/  _blank noopener");
+  page.off("request", seen);
+  // 틀 밖에서는 그대로 열린다
+  await v.open("대문");
+  assert.match(await page.evaluate(() => document.querySelector("#noteBody").textContent), /비밀 글/);
+  assert.deepEqual(v.errors, []);
+});
+
+require("node:test").test("vercel.json: 모든 주소에 틀에 넣지 못하게 하는 헤더를 단다", () => {
+  const fs = require("fs"), path = require("path");
+  const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "vercel.json"), "utf8"));
+  assert.deepEqual(Object.keys(cfg).sort(), ["$schema", "headers"]);   // 헤더만: 빌드·경로 설정을 건드리지 않는다(설정 없이 올리는 그대로)
+  const all = cfg.headers.find(h => h.source === "/(.*)"), get = k => (all.headers.find(h => h.key.toLowerCase() === k) || {}).value;
+  assert.equal(get("content-security-policy"), "frame-ancestors 'none'");
+  assert.equal(get("x-frame-options"), "DENY");
+});
