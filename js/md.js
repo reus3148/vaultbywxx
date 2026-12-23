@@ -2,12 +2,15 @@
 const escH = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const unH = s => s.replace(/&(amp|lt|gt|quot);/g, (_, c) => ({ amp: "&", lt: "<", gt: ">", quot: '"' }[c]));
 
-function wl(target, label) {   // [[링크]]: 본문을 지닌 문서(따로 받는 위키 문서 포함)면 단추(.wl), 아니면 글자만
+// 파일이 없는 [[이름]]도 페이지다(Logseq의 태그): 누르면 그 이름을 쓴 줄을 모아 보인다. 날짜와 첨부 파일 이름은 빼고 글자로 둔다
+const ghostName = k => !!k && k[0] !== "@" && !/^\d{4}-\d{2}-\d{2}$/.test(k) && !/\.[A-Za-z0-9]{2,5}$/.test(k);
+function wl(target, label) {   // [[링크]]: 본문을 지닌 문서(따로 받는 위키 문서 포함)면 단추(.wl), 파일이 없으면 태그 페이지로 가는 링크(.tagl)
   const [n, h = ""] = unH(target).replace(/\\$/, "").split("#"), key = n.trim();
   if (!key && h.trim()) {   // [[#제목]]: 같은 문서 안의 제목으로 간다(어느 문서인지는 누를 때 정한다: find.js의 linkDoc)
     return `<button type="button" class="wl go" data-self data-f="" data-h="${escH(h.trim())}">${label === target ? escH(h.trim()) : label}</button>`;
   }
   const f = LINKS[key];
+  if (!f && ghostName(key)) return `<a class="tagl" href="#${key.split("/").map(encodeURIComponent).join("/")}">${label}</a>`;
   if (f && label === target && key.includes("/")) label = escH(key.split("/").pop() + (h.trim() ? "#" + h.trim() : ""));   // 이름이 겹쳐 경로로 건 링크: 화면에는 이름만
   const has = f && ((f in FILES) || (typeof WIKI === "object" && WIKI.files && WIKI.files[f]));
   return has ? `<button type="button" class="wl" data-f="${escH(f)}" data-h="${escH(h.trim())}" aria-expanded="false">${label}</button>` : label;

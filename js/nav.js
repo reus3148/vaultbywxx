@@ -174,6 +174,15 @@ function findDoc(want) {
   return DOCS.find(x => x.t === want && !x.virt) || DOCS.find(x => x.t === want) || (LINKS[want] && BY_F.get(LINKS[want])) || null;
 }
 
+// 파일 없는 이름의 페이지(태그): 목록에는 없고, 그 이름으로 건 링크를 누르거나 주소로 열 때만 만든다
+const GHOSTS = new Map(), GKEY = "\u0001";
+function ghostDoc(name) {
+  if (!ghostName(name) || !DOCS.length) return null;
+  let g = GHOSTS.get(name);
+  if (!g) GHOSTS.set(name, g = { t: name.split("/").pop(), f: "", key: name, virt: 1, ghost: 1, c: [], p: null });
+  return g;
+}
+
 function chainOf(d) {
   const out = [];
   for (let x = d; x; x = x.p) out.unshift(x);
@@ -217,13 +226,21 @@ function buildBacklinks() {
       let m;
       while ((m = WL_RE.exec(raw))) {
         const key = m[1].trim().replace(/\\$/, "").trim();
-        const tf = BY_F.has(key) ? key : LINKS[key];
-        if (!tf || tf === src.f || !BY_F.has(tf)) continue;
+        let tf = BY_F.has(key) ? key : LINKS[key];
+        if (!tf || !BY_F.has(tf)) { if (tf || !ghostName(key)) continue; tf = GKEY + key; }   // 파일 없는 이름도 모은다(태그 페이지)
+        if (tf === src.f) continue;
         let arr = perTarget.get(tf);
         if (!arr) perTarget.set(tf, arr = []);
         if (arr.length < 4 && !arr.some(x => x.i === idx)) {
-          const cleaned = raw.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "").replace(/^#{1,6}\s+/, "");
-          arr.push({ i: idx, raw: cleaned });
+          const BUL = /^(?:[-*+]|\d+[.)])\s+/, cleaned = raw.trim().replace(BUL, "").replace(/^#{1,6}\s+/, "");
+          // 불릿이면 그 아래 딸린 줄도 함께 보인다(Logseq의 블록): 더 들여 쓴 줄이 이어지는 데까지, 많아야 12줄
+          const kids = [], w = s => s.match(/^[ \t]*/)[0].replace(/\t/g, "    ").length, w0 = w(raw);
+          if (BUL.test(raw.trim())) for (let k = idx + 1, unit = 0; k < lines.length && kids.length < 12; k++) {
+            const l = lines[k]; if (!l.trim() || w(l) <= w0) break;
+            unit = unit || w(l) - w0;
+            kids.push({ lv: Math.min(4, Math.max(1, Math.round((w(l) - w0) / unit))), raw: l.trim().replace(BUL, "") });
+          }
+          arr.push({ i: idx, raw: cleaned, kids });
         }
       }
     });
@@ -233,7 +250,9 @@ function buildBacklinks() {
       list.push({ src, hits });
     }
   }
-  for (const list of BACKLINKS.values()) list.sort((a, b) => a.src.f.localeCompare(b.src.f));
+  // 문서 먼저(경로순), 저널은 그 뒤에 새 날짜부터
+  const isJ = s => !!(s.root && s.root.journal);
+  for (const list of BACKLINKS.values()) list.sort((a, b) => isJ(a.src) - isJ(b.src) || (isJ(a.src) ? b.src.f.localeCompare(a.src.f) : a.src.f.localeCompare(b.src.f)));
   return BACKLINKS;
 }
 
@@ -268,14 +287,15 @@ function renderPageFoot(d) {
     }
   }
 
-  const bls = (buildBacklinks().get(d.f) || []).filter(b => b.src !== d.p || b.hits.some(h => !/^\[\[[^\]]+\]\]$/.test(h.raw.trim())));
+  const bls = (buildBacklinks().get(d.ghost ? GKEY + d.key : d.f) || []).filter(b => b.src !== d.p || b.hits.some(h => !/^\[\[[^\]]+\]\]$/.test(h.raw.trim())));
+  if (d.ghost && !bls.length) html += `<p class="wait">${WALLOK ? "이 이름의 문서는 아직 없어요." : "불러오는 중…"}</p>`;
   if (bls.length) {
-    let blOpen = false; try { blOpen = localStorage.getItem("vault:bl") === "1"; } catch (e) {}   // 처음에는 접혀 있고, 펴 둔 것은 기기에 기억한다
-    html += `<details class="footsec backlinks"${blOpen ? " open" : ""}><summary><h3>${CAR}백링크 <span>${bls.length}</span></h3></summary><div class="bl-list">` +
+    let blOpen = false; try { blOpen = localStorage.getItem("vault:bl") === "1"; } catch (e) {}   // 처음에는 접혀 있고, 펴 둔 것은 기기에 기억한다. 파일 없는 이름의 페이지는 이것이 본문이라 늘 펴 둔다
+    html += `<details class="footsec backlinks${d.ghost ? " ghost" : ""}"${blOpen || d.ghost ? " open" : ""}><summary><h3>${CAR}백링크 <span>${bls.length}</span></h3></summary><div class="bl-list">` +
       bls.map(b => {
-        const pathLabel = chainOf(b.src).map(x => x.t).join(" › ");
+        const pathLabel = b.src.root && b.src.root.journal ? "저널 › " + b.src.t : chainOf(b.src).map(x => x.t).join(" › ");
         const lines = b.hits.map(h =>
-          `<div role="button" tabindex="0" class="bl-hit" data-bl-f="${escH(b.src.f)}" data-bl-i="${h.i}">${inline(h.raw)}</div>`   // 줄 안에 링크 단추(.wl)가 들어가므로 단추로 감싸지 않는다
+          `<div role="button" tabindex="0" class="bl-hit" data-bl-f="${escH(b.src.f)}" data-bl-i="${h.i}">${inline(h.raw)}${(h.kids || []).map(k => `<div class="bl-kid" style="--lv:${k.lv}">${inline(k.raw)}</div>`).join("")}</div>`   // 줄 안에 링크 단추(.wl)가 들어가므로 단추로 감싸지 않는다
         ).join("");
         return `<div class="bl-card"><a href="${hrefOf(b.src)}" class="bl-src" data-doc-f="${escH(b.src.f)}">${escH(pathLabel)}</a>${lines}</div>`;
       }).join("") + `</div></details>`;
@@ -296,7 +316,7 @@ $("#pageFoot").addEventListener("click", e => {
     if (d) jump({ d, i: +hit.dataset.blI });
   }
 });
-$("#pageFoot").addEventListener("toggle", e => { if (e.target.matches("details.backlinks")) try { localStorage.setItem("vault:bl", e.target.open ? "1" : "0"); } catch (x) {} }, true);
+$("#pageFoot").addEventListener("toggle", e => { if (e.target.matches("details.backlinks:not(.ghost)")) try { localStorage.setItem("vault:bl", e.target.open ? "1" : "0"); } catch (x) {} }, true);
 $("#pageFoot").addEventListener("keydown", e => {
   if ((e.key === "Enter" || e.key === " ") && e.target.classList.contains("bl-hit")) { e.preventDefault(); e.target.click(); }
 });
@@ -305,7 +325,7 @@ $("#pageFoot").addEventListener("keydown", e => {
 function show(to) {
   const raw = location.hash.slice(1); let want = ""; try { want = decodeURIComponent(raw); } catch (e) {}
   let last = ""; try { last = localStorage.getItem(KEY) || ""; } catch (e) {}
-  let d = (to && DOCS.includes(to) ? to : null) || findDoc(want) || findDoc(last) || DOCS.find(x => !x.virt && !x.journal) || DOCS[0];
+  let d = (to && DOCS.includes(to) ? to : null) || findDoc(want) || ghostDoc(want) || findDoc(last) || DOCS.find(x => !x.virt && !x.journal) || DOCS[0];
   if (!d) return;
   if (want && want[0] === "@") history.replaceState(null, "", hrefOf(d));
   if (d === cur) return;
@@ -323,7 +343,7 @@ function show(to) {
 
   cur = d;
   document.title = d.t;
-  try { localStorage.setItem(KEY, d.f); } catch (e) {}
+  if (!d.ghost) try { localStorage.setItem(KEY, d.f); } catch (e) {}
 
   const src = FILES[d.f] || "";
   const hasSingleH1 = /^\s*# \S/.test(src) && (src.match(/^# \S/gm) || []).length === 1;
