@@ -62,7 +62,7 @@ function authRefresh() {   // 로그인 토큰은 8시간짜리다. 함께 받�
 async function ghFetch(u, init = {}, login) {   // login: 볼트의 토큰이 아니라 로그인 토큰으로(저장소 목록을 읽을 때)
   const own = !login && !!(CFG && CFG.token), tok = () => login ? (AUTH && AUTH.token) || "" : TOKEN();
   if (!own && AUTH && AUTH.exp && AUTH.exp - 120 < Date.now() / 1000) await authRefresh();
-  const go = () => fetch(u, { cache: "no-store", ...init, headers: ghHead(tok(), init.headers) });
+  const go = () => fetch(u, { cache: "no-store", ...init, headers: ghHead(tok(), init.headers) }).catch(e => { throw Object.assign(e, { net: true }); });   // 대답이 오지 않았다(연결 끊김): GitHub가 거절한 것과 가린다
   let r = await go();
   if (r.status === 401 && !own && await authRefresh()) r = await go();
   return r;
@@ -181,18 +181,22 @@ const fromB64 = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s
 const NOTOKEN = "읽기만 되는 볼트예요. 고치려면 GitHub로 로그인하거나 볼트 설정에서 토큰을 넣어 주세요.";
 const denied = r => r.status === 401 ? "로그인이 만료됐거나 토큰이 틀려요. 새로 고쳐 다시 로그인해 주세요." : r.status === 403 || r.status === 404 ? "이 저장소를 고칠 권한이 없어요(Contents: Read and write)." : null;
 
+async function fileRead(path) {   // { text, sha } — 없는 파일이면 sha가 null, 못 읽었으면 { error }
+  const r = await GH.f(GH.contents(path) + "?ref=" + enc(BRANCH));
+  if (r.status === 404) return { text: "", sha: null };
+  if (!r.ok) return { error: "GitHub에서 읽지 못했어요 (" + r.status + ")." };
+  const j = await r.json();
+  if (j.encoding === "base64" && (j.content || !j.size)) return { text: fromB64(j.content || ""), sha: j.sha };
+  const big = await GH.f(GH.contents(path) + "?ref=" + enc(BRANCH), { headers: { Accept: "application/vnd.github.raw+json" } });   // 1MB를 넘는 파일은 본문이 따로 온다
+  if (!big.ok) return { error: "파일이 너무 커서 GitHub에서 읽지 못했어요 (" + big.status + ")." };
+  return { text: await big.text(), sha: j.sha };
+}
 async function apiFile(method, q, body) {
   if (method === "GET") {
     const path = q.get("path");
     if (!okPath(path)) return send({ error: "고칠 수 없는 경로예요." }, 400);
-    const r = await GH.f(GH.contents(path) + "?ref=" + enc(BRANCH));
-    if (r.status === 404) return send({ text: "", sha: null });
-    if (!r.ok) return send({ error: "GitHub에서 읽지 못했어요 (" + r.status + ")." }, 502);
-    const j = await r.json();
-    if (j.encoding === "base64" && (j.content || !j.size)) return send({ text: fromB64(j.content || ""), sha: j.sha });
-    const big = await GH.f(GH.contents(path) + "?ref=" + enc(BRANCH), { headers: { Accept: "application/vnd.github.raw+json" } });   // 1MB를 넘는 파일은 본문이 따로 온다
-    if (!big.ok) return send({ error: "파일이 너무 커서 GitHub에서 읽지 못했어요 (" + big.status + ")." }, 502);
-    return send({ text: await big.text(), sha: j.sha });
+    const f = await fileRead(path);
+    return f.error ? send(f, 502) : send(f);
   }
   if (READONLY) return send({ error: NOTOKEN }, 403);
   const { path, text, sha } = body || {};
@@ -202,7 +206,12 @@ async function apiFile(method, q, body) {
     method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message: (sha ? "편집: " : "만듦: ") + path.replace(/\.md$/, ""), content: toB64(text), ...(EMPTY_REPO ? {} : { branch: BRANCH }), ...(sha ? { sha } : {}) }),
   });
-  if (r.status === 409 || r.status === 422) return send({ error: "그 사이 다른 곳에서 이 파일이 바뀌었어요. 다시 불러와 고쳐 주세요.", conflict: true }, 409);
+  if (r.status === 409 || r.status === 422) {
+    // 저장소의 글이 이미 보내려던 글이면 저장된 것이다: 앞서 보낸 저장이 닿았는데 대답만 못 받고(연결 끊김) 다시 보낸 때가 그렇다
+    const now = await fileRead(path);
+    if (now.sha && now.text === text) return send({ sha: now.sha });
+    return send({ error: "그 사이 다른 곳에서 이 파일이 바뀌었어요. 다시 불러와 고쳐 주세요.", conflict: true }, 409);
+  }
   if (!r.ok) return send({ error: denied(r) || "GitHub에 저장하지 못했어요 (" + r.status + ")." }, 502);
   const j = await r.json(); EMPTY_REPO = false;
   return send({ sha: j.content && j.content.sha, commit: j.commit && j.commit.sha });
@@ -210,15 +219,20 @@ async function apiFile(method, q, body) {
 
 // { moves: [[from, to]] | deletes: [from], writes: [{path, text}] } 또는 { revert: 커밋 sha } 또는 { order, sha, writes }
 // 페이지는 X.md와 X/ 아래 전부다(경로는 .md 없이). 옮긴 파일들과 링크를 고친 글을 커밋 하나로 묶는다(Git Data API). 그 사이 가지가 바뀌었으면 409
+// id = 부르는 쪽이 동작마다 붙인 번호. 가지를 옮기는 마지막 요청이 닿았는데 대답만 못 받았을 수 있다(연결 끊김): 만든 커밋을 적어 두었다가(TREETRY)
+// 같은 id가 다시 오면 그 커밋이 가지의 맨 끝인지부터 본다. { id, landed: 1 }은 그것만 묻는다(닿았으면 { commit, at }, 아니면 {})
+let TREETRY = null;
 async function apiTree(body) {
   if (READONLY) return send({ error: NOTOKEN }, 403);
   const jpost = (method, obj) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
-  const { moves = [], deletes = [], writes = [], revert, order, sha } = body || {};
+  const { moves = [], deletes = [], writes = [], revert, order, sha, id, landed } = body || {};
   const bad = m => send({ error: m || "할 수 없는 요청이에요." }, 400);
   const gone = m => send({ error: "GitHub에서 처리하지 못했어요 (" + m + ")." }, 502);
   let r = await GH.f(GH.repo("commits/" + enc(BRANCH)));
   if (!r.ok) return gone("head " + r.status);
   const h0 = await r.json(), head = h0.sha, hc = { message: h0.commit.message, tree: h0.commit.tree, parents: h0.parents };
+  if (id && TREETRY && TREETRY.id === id && TREETRY.sha === head) { const t = TREETRY; TREETRY = null; return send({ commit: t.sha, at: t.at }); }
+  if (landed) return send({});
   let newTree, message;
   if (revert) {
     if (revert !== head) return send({ error: "그 뒤에 다른 변경이 있어 되돌리지 못했어요.", conflict: true }, 409);
@@ -274,11 +288,13 @@ async function apiTree(body) {
   }
   r = await GH.git("commits", jpost("POST", { message, tree: newTree, parents: [head] }));
   if (!r.ok) return gone(denied(r) || "새 commit " + r.status);
-  const nc = await r.json();
-  r = await GH.git("refs/heads/" + BRANCH.split("/").map(enc).join("/"), jpost("PATCH", { sha: nc.sha, force: false }));
+  const nc = await r.json(), at = Math.floor(Date.parse(nc.committer.date) / 1000);
+  if (id) TREETRY = { id, sha: nc.sha, at };
+  r = await GH.git("refs/heads/" + BRANCH.split("/").map(enc).join("/"), jpost("PATCH", { sha: nc.sha, force: false }));   // 대답이 오지 않으면 여기서 던져져 TREETRY가 남는다
+  TREETRY = null;
   if (r.status === 422 || r.status === 409) return send({ error: "그 사이 다른 곳에서 저장소가 바뀌었어요. 다시 해 주세요.", conflict: true }, 409);
   if (!r.ok) return gone("ref 갱신 " + r.status);
-  return send({ commit: nc.sha, at: Math.floor(Date.parse(nc.committer.date) / 1000) });
+  return send({ commit: nc.sha, at });
 }
 
 // 그림: 첨부 폴더 바로 아래 그림 파일 하나. 같은 이름이 있으면 덮어쓰지 않고 409(화면이 ' 2'를 붙여 다시 보낸다)
@@ -371,7 +387,7 @@ async function apiFetch(u, init = {}) {
     if (ep === "file") return await apiFile(method, url.searchParams, body);
     if (ep === "tree") return await apiTree(body);
     if (ep === "img") return await apiImg(method, url.searchParams, body);
-  } catch (e) { return send({ error: "연결을 확인해 주세요." }, 502); }
+  } catch (e) { return send({ error: "연결을 확인해 주세요.", ...(e && e.net ? { net: true } : {}) }, 502); }   // net = 대답이 오지 않았다: 저장 줄(tree.js의 tqRun)이 버리지 않고 기다렸다 다시 보낸다
   return send({ error: "not found" }, 404);
 }
 
@@ -506,7 +522,7 @@ addEventListener("DOMContentLoaded", () => {
 
 const SCRIPTS = ["md", "nav", "find", "edit", "table", "complete", "tree", "menu", "img", "boot"];
 const loadScripts = () => SCRIPTS.reduce((p, n) => p.then(() => new Promise((ok, no) => { const s = document.createElement("script"); s.src = "js/" + n + ".js?v=" + APPV; s.onload = ok; s.onerror = no; document.body.appendChild(s); })), Promise.resolve());
-const APPV = "5";
+const APPV = "6";
 
 async function boot() {
   if (AUTHERR) return setup("GitHub 로그인이 끝나지 않았어요: " + AUTHERR, "pick");

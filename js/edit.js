@@ -84,7 +84,7 @@ async function edOpen(secLine = null) {
   const d = cur, me = ED = { d, path: d.f + ".md", secLine };
   const ref = secLine != null ? headRef(FILES[d.f], secLine) : null;
   $("#edit").hidden = false; document.documentElement.style.overflow = "hidden";
-  $("#eTitle").textContent = d.t; ta.value = ""; ta.disabled = true; $("#eSave").disabled = true; eStat("불러오는 중…");
+  $("#eTitle").textContent = d.t; ta.value = ""; ta.disabled = true; $("#eSave").disabled = true; eStat(TQNET ? "연결이 끊겼어요. 이어지면 앞의 저장을 마치고 열게요…" : "불러오는 중…");
   await tqIdle();   // 뒤에서 저장 중인 것이 끝난 뒤의 원문을 읽는다
   if (ED !== me) return;
   me.path = ED.path = d.f + ".md";   // 기다리는 동안 이름이 바뀌었을 수 있다
@@ -149,6 +149,7 @@ async function edSave() {
       if (typeof imgSync === "function") imgSync(d.f, rawBefore, text);
       return {};
     }
+    if (j && j.net) return { net: true };   // 연결이 끊겼다: 화면의 글과 초안은 그대로 두고, 이어지면 다시 보낸다(tree.js의 tqRun)
     // 저장 실패: 다른 동작은 그대로 두고 이 글만 되돌린 뒤, 쓰던 글을 편집 창에 되살린다
     const msg = (j && j.error) || ("저장하지 못했어요.");
     if (BY_F.get(d.f) === d && FILES[d.f] === shown) { FILES[d.f] = before; if (wasVirt) { d.virt = 1; TITLE_CNT = null; } INDEX = null; BACKLINKS = null; }
@@ -266,6 +267,7 @@ async function newPage(P) {
   redraw(d);
   tqPush({ done: "새 페이지를 만들었어요.", ui, run: async () => {
     const { r, j } = await putFile(f + ".md", text, null);
+    if (j && j.net) return { net: true };
     if (!r || !r.ok) return { error: (j && j.error) || "만들지 못했어요." };
     if (BY_F.get(d.f) === d) keepSaved(d.f, text);
     if (cur === d && $("#edit").hidden && d.f === f) setTimeout(() => edOpen(null), 0);   // 저장되면 바로 쓸 수 있게 편집 창을 연다
@@ -283,19 +285,23 @@ async function cbToggle(box) {
   const now = src.replace(re, "$1" + (want ? "x" : " ") + "$2");
   const setLine = (from, to) => { const L = (FILES[d.f] || "").split("\n"); if (L[n] !== from) return false; L[n] = to; FILES[d.f] = L.join("\n"); INDEX = null; BACKLINKS = null; return true; };
   setLine(src, now);
+  const path = d.f + ".md"; let tried = null;   // 경로는 누른 때의 것: 뒤에 줄 선 이름 바꾸기가 화면의 경로를 먼저 바꿔 둔다. tried = 보냈지만 대답을 못 받은 글
   tqPush({ done: "", ui: uiSnap(), run: async () => {
     const back = msg => {
       if (BY_F.get(d.f) === d && setLine(now, src) && cur === d) { const y = scrollY; redraw(d); scrollTo(0, y); }
       setTimeout(() => bStat(msg, true), 0);
       return { quiet: true };
     };
-    const path = d.f + ".md", { r, j } = await getFile(path);
+    const { r, j } = await getFile(path);
+    if (j && j.net) return { net: true };
     if (!r || !r.ok || typeof j.text !== "string" || !j.sha) return back((j && j.error) || ("체크를 저장하지 못했어요."));
     const raw = j.text.replace(/\r\n/g, "\n"), L = raw.split("\n");
+    if (raw === tried) { if (BY_F.get(d.f) === d) keepSaved(d.f, raw); return { quiet: true }; }   // 앞서 보낸 것이 닿아 있었다
     let k = rawLineOf(raw, n);
     if (L[k] !== src) { k = L.indexOf(src); if (k < 0 || k !== L.lastIndexOf(src)) return back("그 사이 글이 바뀌어 체크를 저장하지 못했어요. 새로고침한 뒤 다시 눌러 주세요."); }
     L[k] = now;
     const text = L.join("\n"), s2 = await putFile(path, text, j.sha);
+    if (s2.j && s2.j.net) { tried = text; return { net: true }; }
     if (!s2.r || !s2.r.ok) return back((s2.j && s2.j.error) || "체크를 저장하지 못했어요.");
     if (BY_F.get(d.f) === d) keepSaved(d.f, text);
     return { quiet: true };
