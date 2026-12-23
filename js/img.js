@@ -137,8 +137,7 @@ async function imgSync(f, before, after) {
     let r = null; try { r = await apiFetch("/api/img", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: n, data: await b64(b) }) }); } catch (e) {}
     if (r && (r.ok || r.status === 409)) { dels.delete(n); UPLOADED.add(n); }
   }
-  if (gone.length) {
-    try { await wikiAll(); } catch (e) {}
+  if (gone.length && await wikiAll()) {   // 글을 다 받지 못했으면 지우지 않는다: 받지 못한 글이 그 그림을 쓰고 있을 수 있다
     for (const n of gone) {
       if (Object.entries(FILES).some(([k, v]) => k !== f && typeof v === "string" && refs(v).has(n))) { UPLOADED.delete(n); continue; }
       if (!(await imgBlob(n))) continue;

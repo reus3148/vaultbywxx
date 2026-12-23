@@ -68,7 +68,7 @@ const lsSnap = () => { const o = {}; for (const k of ["mdv:saved", "mdv:ops"]) o
 async function treeOp(op, doing, done) {
   if (!$("#edit").hidden) { bStat("편집 창을 먼저 닫아 주세요.", true); return; }
   if (!WALLOK) bStat("준비 중…", false, true);
-  try { await wikiAll(); } catch (e) { bStat("문서를 다 불러오지 못했어요. 다시 해 주세요.", true); return; }   // 위키 본문까지 받아야 이 페이지로 가는 링크를 다 찾는다(처음 한 번)
+  if (!(await wikiAll())) { bStat("문서를 다 불러오지 못했어요. 다시 해 주세요.", true); return; }   // 모든 글을 받아야 이 페이지로 가는 링크를 다 찾는다(처음 한 번). wikiAll은 실패해도 던지지 않고 false를 준다
   const d = BY_F.get(op.from);
   if (!d || TQDEAD || (op.k === "mv" && BY_F.has(op.to))) return;
   const sub = subtree(d), map = new Map(), removed = new Set();
