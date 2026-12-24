@@ -137,3 +137,24 @@ it("검색: ↑↓로 결과를 고르고 Enter로 그 줄에 간다", {
 
   assert.deepEqual(v.errors, []);
 });
+
+it("본문에 적지 않은 하위 페이지도 본문의 링크에 이어 한 목록으로 보인다", {
+  "대문.md": "# 대문\n\n- [[나]]\n- [[가]]\n",
+  "대문/가.md": "- 가\n",
+  "대문/나.md": "- 나\n",
+  "대문/다.md": "- 다\n",
+  "대문/라.md": "- 라\n",
+}, async v => {
+  const { page } = v;
+  await v.open("대문");
+  await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished)));   // 섹션이 펴지는 움직임이 끝난 뒤에 잰다
+  const got = await page.evaluate(() => {
+    const own = [...document.querySelectorAll("#noteBody .wl.go")], rest = [...document.querySelectorAll("#pageFoot .sp-item")], all = [...own, ...rest];
+    const top = all.map(e => e.closest("li").getBoundingClientRect().top), gap = top.slice(1).map((t, i) => t - top[i]);
+    const look = e => { const c = getComputedStyle(e), l = e.closest("li").getBoundingClientRect(); return [c.fontSize, c.fontWeight, c.color, l.left, l.height].join(" "); };
+    return { names: all.map(e => e.textContent), even: Math.max(...gap) - Math.min(...gap) <= 1, looks: new Set(all.map(look)).size, heads: document.querySelectorAll("#pageFoot h3").length };
+  });
+  assert.deepEqual(got, { names: ["나", "가", "다", "라"], even: true, looks: 1, heads: 0 });
+  await page.click('#pageFoot .sp-item[data-doc-f="대문/다"]');
+  await page.waitForFunction(() => cur.f === "대문/다");
+});

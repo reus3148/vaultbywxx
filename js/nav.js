@@ -296,13 +296,12 @@ function renderPageFoot(d) {
     const linked = directLinkedFiles(FILES[d.f] || "");
     const kids = d.c.filter(c => !linked.has(c.f));
     if (kids.length) {
-      html += `<section class="footsec"><h3>하위 페이지 <span>${kids.length}</span></h3><div class="sp-list">` +
-        kids.map(c => {
-          const hasWikiLazy = !!(WIKI && WIKI.files && WIKI.files[c.f]);
-          const empty = c.virt && !c.c.length && !hasWikiLazy && !(FILES[c.f] || "").trim();
-          const cnt = c.c && c.c.length ? `<i>${c.c.length}</i>` : "";
-          return `<a href="${hrefOf(c)}" class="sp-item${empty ? " nil" : ""}" data-doc-f="${escH(c.f)}"><span>${escH(c.t)}</span>${cnt}</a>`;
-        }).join("") + `</div></section>`;
+      // 본문의 링크 목록에 이어 같은 모양으로 보인다(제목·줄 없이): 글에 적었든 아니든 하위 페이지는 한 목록으로 읽힌다
+      html += '<ul class="sp-list">' + kids.map(c => {
+        const hasWikiLazy = !!(WIKI && WIKI.files && WIKI.files[c.f]);
+        const empty = c.virt && !c.c.length && !hasWikiLazy && !(FILES[c.f] || "").trim();
+        return `<li><a href="${hrefOf(c)}" class="sp-item${empty ? " nil" : ""}" data-doc-f="${escH(c.f)}">${escH(c.t)}</a></li>`;
+      }).join("") + "</ul>";
     }
   }
 
