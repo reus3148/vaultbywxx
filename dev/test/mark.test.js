@@ -50,7 +50,8 @@ it("![[노트]]는 그 글을, ![[노트#제목]]은 그 제목 아래만 그 �
 }, async v => {
   const { page } = v;
   await v.open("대문");
-  await page.waitForFunction(() => document.querySelectorAll("#noteBody .sub.embed").length === 4 && !document.querySelector("#noteBody .sub.embed .wait:not(:only-child)"));
+  await page.waitForFunction(() => document.querySelectorAll("#noteBody .sub.embed").length === 4 && !document.querySelector("#noteBody .sub.embed .wait:not(:only-child)")
+    && ![...document.querySelectorAll("#noteBody .sub.embed .wait")].some(w => w.textContent === "불러오는 중…"));   // 늦게 받는 글이 다 펼쳐진 뒤에 본다
   const got = await page.evaluate(() => {
     const box = sel => document.querySelector("#noteBody " + sel), tx = el => el.textContent.replace(/\s+/g, " ").trim();
     const ga = box('.sub.embed[data-f="대문/가"]'), dul = box('li > .sub.embed[data-f="대문/나"]');
