@@ -99,7 +99,7 @@ function renderMd(src) {
     }
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(raw)) { closeTo(0); out.push(`<hr data-line="${i}">`); continue; }
     let m = raw.match(/^(#{1,6})\s+(.*?)\s*#*$/);
-    if (m) { closeTo(0); const h = Math.min(4, m[1].length + 1); out.push(`<h${h} data-line="${i}" data-lv="${m[1].length}" data-raw-h="${escH(m[2])}">${inline(m[2])}</h${h}>`); continue; }
+    if (m) { closeTo(0); const h = Math.min(4, m[1].length + 1); out.push(`<h${h} data-line="${i}" data-lv="${m[1].length}" data-raw-h="${escH(m[2])}"><span class="ht">${inline(m[2])}</span></h${h}>`); continue; }   // 제목 줄은 flex(오른쪽에 단추)라, 글은 한 덩이(.ht)로 묶는다: 아니면 코드·링크마다 따로 칸이 되어 쪼개진다
     if (/^\s*\$\$/.test(raw)) {   // 수식 블록: 한 줄($$ … $$)이거나, $$ 줄부터 $$가 든 줄까지. 닫는 $$가 없으면 수식이 아니다(아래로 내려가 글로 그린다)
       const one = raw.match(/^\s*\$\$(.+?)\$\$\s*$/), rest = raw.replace(/^\s*\$\$/, ""); let j = i, tex = one ? one[1] : null;
       if (!one && !rest.includes("$$")) {

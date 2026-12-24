@@ -151,6 +151,7 @@ body { margin: 0; background: var(--panel); color: var(--ink); font: 400 16px/1.
 .hfold:hover { border-color: var(--accent); color: var(--accent); }
 .hfold[hidden] { display: none; }
 .notebody h1, .notebody h2, .notebody h3, .notebody h4 { font-size: 17px; margin: 20px 0 8px; display: flex; align-items: center; gap: 8px; }
+.notebody .ht { min-width: 0; }   /* 제목의 글 한 덩이(md.js): 줄이 길면 이 안에서 줄을 바꾼다 */
 .notebody h1 { font-size: 22px; }
 .notebody h2 { font-size: 18.5px; }
 .notebody > h2.tg[data-lv="1"] { font-size: 23px; background: none; padding-left: 30px; border-bottom: 1px solid var(--rule); border-radius: 0; margin-bottom: 10px; }

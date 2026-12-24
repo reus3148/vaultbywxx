@@ -190,3 +190,24 @@ it("끝까지 내리면 글의 끝이 아래 단추 줄에 가리지 않는다(�
     await v.open("링크된 글"); assert.deepEqual(await clear(), [false, true], "백링크가 있는 페이지 · 너비 " + w);
   }
 });
+
+// 제목 줄은 flex(오른쪽에 편집 단추)다: 글 속의 코드·링크·형광펜이 따로 칸이 되어 쪼개지지 않고 한 줄로 이어져야 한다
+it("제목 안의 코드 · 링크 · 형광펜이 글과 한 줄로 이어진다", {
+  "대문.md": "# 대문\n\n## 옆 폴더 `D:\\일\\PK` 연결, 이름이 `SC`에서 ==바뀌었다== [[가]] 끝\n\n- 글\n\n## 아주 긴 제목 `코드` " + "긴 글 ".repeat(60) + "\n\n- 글\n",
+  "대문/가.md": "- 가\n",
+}, async v => {
+  const { page } = v;
+  await v.open("대문");
+  const got = await page.evaluate(() => [...document.querySelectorAll("#noteBody h3")].map(h => {
+    const ht = h.querySelector(".ht"), lh = parseFloat(getComputedStyle(h).lineHeight), r = ht.getBoundingClientRect(), hr = h.getBoundingClientRect();
+    return {
+      loose: [...h.childNodes].filter(n => n !== ht && !(n.nodeType === 1 && n.matches("button"))).length,   // 한 덩이 밖에 남은 글·태그
+      lines: Math.round(r.height / lh), whole: [...ht.querySelectorAll("code, mark, .wl")].every(e => e.getClientRects().length === 1),   // 코드·링크가 글자마다 꺾이지 않는다
+      inside: r.right <= hr.right + 1 && r.left >= hr.left - 1,
+    };
+  }));
+  assert.deepEqual(got[0], { loose: 0, lines: 1, whole: true, inside: true });
+  assert.deepEqual([got[1].loose, got[1].lines > 1, got[1].whole, got[1].inside], [0, true, true, true]);   // 긴 제목은 그 안에서 줄을 바꾼다
+  await page.click('#noteBody h3 .wl[data-f="대문/가"]');   // 제목 안의 링크도 그대로 눌린다
+  await page.waitForFunction(() => cur.f === "대문/가");
+});

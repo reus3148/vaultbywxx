@@ -90,7 +90,7 @@ test("문서: 머리 줄·제목·불릿·체크박스·표·코드 블록", () 
   const out = renderMd("---\ntitle: x\n---\n# 제목 [[노트]]\n\n- 불릿\n\t- 하위\n- [ ] 할 일\n- [x] 한 일\n\n| 가 | 나 |\n| --- | --- |\n| a\\|b | `c` |\n\n> 인용\n\n```js\nconst a = `**x**`;\n```\n1. 하나\n");
   assert.equal(out.includes("title"), false, "머리 줄(frontmatter)은 그리지 않는다");
   for (const part of [
-    '<h2 data-line="3" data-lv="1" data-raw-h="제목 [[노트]]">제목 ' + WL("노트") + "노트</button></h2>",   // 줄 번호는 머리 줄을 센 원문 그대로
+    '<h2 data-line="3" data-lv="1" data-raw-h="제목 [[노트]]"><span class="ht">제목 ' + WL("노트") + "노트</button></span></h2>",   // 줄 번호는 머리 줄을 센 원문 그대로
     '<ul><li data-line="5">불릿<ul><li data-line="6">하위</li></ul></li>',
     '<li data-line="7"><input type="checkbox" class="cb" data-line="7">할 일</li>',
     '<li data-line="8"><input type="checkbox" class="cb" data-line="8" checked>한 일</li>',
@@ -126,7 +126,7 @@ test("#태그: 줄 처음이나 빈칸 뒤, 숫자뿐이면 아니다", () => {
   assert.equal(inline("[[노트#제목]] [[#제목]]").includes('class="tag"'), false);
   assert.equal(inline("`#코드`"), "<code>#코드</code>");
   assert.equal(inline("#_밑_줄_"), TAG("_밑_줄_"));   // 태그 안의 밑줄은 꾸밈이 아니다
-  assert.equal(renderMd("## 제목 #태그"), '<h3 data-line="0" data-lv="2" data-raw-h="제목 #태그">제목 ' + TAG("태그") + "</h3>");
+  assert.equal(renderMd("## 제목 #태그"), '<h3 data-line="0" data-lv="2" data-raw-h="제목 #태그"><span class="ht">제목 ' + TAG("태그") + "</span></h3>");
   // 원문 한 줄의 태그 이름(백링크·자동완성): 코드·링크·주소 안의 #은 빼고, 아래 태그는 윗 태그에도 든다
   assert.deepEqual([...tagsIn("- 글 #투자 `#코드` [[노트#제목]] [글](https://a.com/#x) #과일/사과 #1")], ["투자", "과일/사과", "과일"]);
   assert.deepEqual([...tagsIn("## 제목")], []);
