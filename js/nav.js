@@ -296,7 +296,7 @@ function renderPageFoot(d) {
     const linked = directLinkedFiles(FILES[d.f] || "");
     const kids = d.c.filter(c => !linked.has(c.f));
     if (kids.length) {
-      // 본문의 링크 목록에 이어 같은 모양으로 보인다(제목·줄 없이): 글에 적었든 아니든 하위 페이지는 한 목록으로 읽힌다
+      // 본문의 페이지 줄(find.js의 goMark가 다는 .pg)에 이어 같은 모양으로 보인다(제목·줄 없이): 글에 적었든 아니든 하위 페이지는 한 목록으로 읽힌다
       html += '<ul class="sp-list">' + kids.map(c => {
         const hasWikiLazy = !!(WIKI && WIKI.files && WIKI.files[c.f]);
         const empty = c.virt && !c.c.length && !hasWikiLazy && !(FILES[c.f] || "").trim();

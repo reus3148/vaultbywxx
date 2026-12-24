@@ -90,10 +90,18 @@ const linkDoc = b => {
   const host = b.closest(".sub, [data-bl-f]");
   return host ? BY_F.get(host.dataset.f || host.dataset.blF) || null : b.closest("#noteBody") ? cur : null;
 };
+// 페이지로 가는 링크에 표를 단다(.go). 한 줄에 그 링크만 적혀 있으면 노션의 페이지 블록처럼 '페이지 줄'로 보인다(.pg):
+// 그 링크가 적힌 문서의 하위 페이지면 문서 그림, 다른 곳의 페이지면 ↗(.far)
 function goMark(root) {
   root.querySelectorAll(".wl").forEach(b => {
     if (b.dataset.self != null) return;
-    if (linkDoc(b)) { b.classList.add("go"); b.removeAttribute("aria-expanded"); }
+    const d = linkDoc(b);
+    if (!d) return;
+    b.classList.add("go"); b.removeAttribute("aria-expanded");
+    const line = b.parentElement;
+    if (b.dataset.embed != null || b.dataset.h || !line.matches("li, p") || !line.closest(".notebody") || [...line.childNodes].some(n => n !== b && (n.nodeType !== 3 || n.textContent.trim()))) return;
+    const host = b.closest(".sub"), own = host ? BY_F.get(host.dataset.f) : cur;
+    b.classList.add("pg"); if (d.p !== own) b.classList.add("far");
   });
 }
 function goTo(b) {

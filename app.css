@@ -222,7 +222,7 @@ body { margin: 0; background: var(--panel); color: var(--ink); font: 400 16px/1.
 .notebody li.shut > ul, .notebody li.shut > ol { display: none; }
 /* 불릿 표식: 깊이마다 ●○■로 바뀌지 않고 늘 작은 점, 아래 줄을 거느린 불릿은 점 자리에 접기 꺾쇠 */
 .notebody ul, .notebody ul ul, .notebody ul ul ul, .qcard .q ul { list-style: disc; }
-.notebody li::marker, .sp-list li::marker, .qcard .q li::marker { color: var(--muted); font-size: .8em; }
+.notebody li::marker, .qcard .q li::marker { color: var(--muted); font-size: .8em; }
 .notebody li.kids:not(.ol) { list-style: none; }
 .notebody li.kids:not(.ol) > .bt { left: -23px; opacity: .7; }
 .notebody li.shut:not(.ol) > .bt { opacity: 1; }
@@ -261,14 +261,19 @@ details.backlinks > summary:hover h3 { color: var(--ink); }
 details.backlinks > summary .car { width: 14px; height: 14px; margin: 0 -2px 0 -3px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
 details.backlinks[open] > summary .car { transform: rotate(90deg); }
 details.backlinks > .bl-list { margin-top: 10px; }
-/* 본문에 적지 않은 하위 페이지: 본문의 링크 목록(.notebody ul·li·.wl.go)과 같은 모양으로 바로 이어진다 */
+/* 페이지 줄(노션의 페이지 블록): 불릿 없이 그림 + 제목, 줄 전체가 단추.
+   본문에 그 링크만 적은 줄(.wl.pg — find.js의 goMark)과, 본문에 적지 않아 글 끝에 이어 붙이는 하위 페이지(.sp-item)가 같은 모양이다.
+   문서 그림 = 이 페이지의 하위 페이지, ↗(.far) = 다른 곳의 페이지 */
+.notebody .wl.pg, .sp-item { display: flex; align-items: flex-start; gap: 8px; width: calc(100% + 12px); margin: 0 -6px; padding: 2px 6px; border-radius: 6px; color: var(--ink); font: inherit; font-weight: 500; line-height: 1.75; text-align: left; text-decoration: underline; text-decoration-color: var(--rule); text-decoration-thickness: 1px; text-underline-offset: 5px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.notebody .wl.pg:hover, .sp-item:hover { background: var(--hover); text-decoration-color: var(--muted); }
+.notebody .wl.pg::before, .sp-item::before { content: ""; flex: none; width: 18px; height: 1.75em; margin: 0; border: 0; border-radius: 0; transform: none; background: var(--muted); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5M9 13h6M9 17h6'/%3E%3C/svg%3E") center / 18px 18px no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5M9 13h6M9 17h6'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+.notebody .wl.pg.far::before { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 17 17 7M9 7h8v8'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 17 17 7M9 7h8v8'/%3E%3C/svg%3E"); }
+.notebody li:has(> .wl.pg) { list-style: none; margin: 1px 0 1px -22px; }
+.notebody p:has(> .wl.pg) { margin: 1px 0; }
 .notebody:has(+ .pagefoot > .sp-list) { padding-bottom: 0; }
 .notebody:has(+ .pagefoot > .sp-list) .sec.top1:last-child { margin-bottom: 0; padding-bottom: 0; }
-.sp-list { margin: 0; padding-left: 22px; font-size: 16px; line-height: 1.75; overflow-wrap: anywhere; }
-.sp-list li { margin: 4px 0; }
-.sp-item { display: inline-block; color: var(--accent); text-decoration: none; }
-.sp-item::before { content: "→"; display: inline-block; vertical-align: middle; margin: 0 .35em 0 .1em; font-weight: 600; }
-.sp-item:hover { text-decoration: underline; }
+.sp-list { list-style: none; margin: 0; padding: 0; font-size: 16px; overflow-wrap: anywhere; }
+.sp-list li { margin: 1px 0; }
 .sp-item.nil { color: var(--muted); opacity: .65; }
 .bl-list { display: flex; flex-direction: column; gap: 8px; }
 .bl-card { padding: 10px 12px; border: 1px solid var(--rule); border-radius: 11px; background: var(--bg); }
@@ -288,7 +293,7 @@ details.backlinks > .bl-list { margin-top: 10px; }
 
 @media (max-width: 720px) {
   .notebody { padding: 10px 18px 20px; font-size: 15.5px; line-height: 1.7; }
-  .sp-list { font-size: 15.5px; line-height: 1.7; }
+  .sp-list { font-size: 15.5px; }
   .tblwrap table { font-size: 14px; }
   .pagefoot { padding: 0 18px 20px; }
 }

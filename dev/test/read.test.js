@@ -138,23 +138,36 @@ it("검색: ↑↓로 결과를 고르고 Enter로 그 줄에 간다", {
   assert.deepEqual(v.errors, []);
 });
 
-it("본문에 적지 않은 하위 페이지도 본문의 링크에 이어 한 목록으로 보인다", {
+// 페이지 줄(노션의 페이지 블록): 그 링크만 적은 줄과, 본문에 적지 않아 글 끝에 이어 붙는 하위 페이지가 같은 모양으로 한 목록이 된다
+it("하위 페이지는 본문에 적었든 아니든 같은 페이지 줄로 이어져 보인다", {
   "대문.md": "# 대문\n\n- [[나]]\n- [[가]]\n",
   "대문/가.md": "- 가\n",
   "대문/나.md": "- 나\n",
   "대문/다.md": "- 다\n",
   "대문/라.md": "- 라\n",
+  "딴.md": "글 속의 [[대문]] 링크\n\n- [[대문]]\n- [[대문]] 뒤에 글\n- [[대문#대문]]\n- 묶음 [[대문]]\n  - [[대문/가]]\n\n[[대문/나]]\n",
 }, async v => {
   const { page } = v;
+  const rows = () => page.evaluate(() => {
+    const all = [...document.querySelectorAll("#noteBody .wl.pg, #pageFoot .sp-item")];
+    const top = all.map(e => e.getBoundingClientRect().top), gap = top.slice(1).map((t, i) => t - top[i]);
+    const look = e => { const c = getComputedStyle(e), i = getComputedStyle(e, "::before"), r = e.getBoundingClientRect(); return [c.fontSize, c.fontWeight, c.color, c.textDecorationLine, r.left, r.width, r.height, i.width, i.maskImage || i.webkitMaskImage, getComputedStyle(e.closest("li")).listStyleType].join(" "); };
+    return { names: all.map(e => e.textContent), even: Math.max(...gap) - Math.min(...gap) <= 1, looks: new Set(all.map(look)).size, first: document.querySelector("#pageFoot").firstElementChild.className };   // 제목(하위 페이지 3) 없이 바로 이어진다
+  });
+  const want = { names: ["나", "가", "다", "라"], even: true, looks: 1, first: "sp-list" };
   await v.open("대문");
   await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished)));   // 섹션이 펴지는 움직임이 끝난 뒤에 잰다
-  const got = await page.evaluate(() => {
-    const own = [...document.querySelectorAll("#noteBody .wl.go")], rest = [...document.querySelectorAll("#pageFoot .sp-item")], all = [...own, ...rest];
-    const top = all.map(e => e.closest("li").getBoundingClientRect().top), gap = top.slice(1).map((t, i) => t - top[i]);
-    const look = e => { const c = getComputedStyle(e), l = e.closest("li").getBoundingClientRect(); return [c.fontSize, c.fontWeight, c.color, l.left, l.height].join(" "); };
-    return { names: all.map(e => e.textContent), even: Math.max(...gap) - Math.min(...gap) <= 1, looks: new Set(all.map(look)).size, heads: document.querySelectorAll("#pageFoot h3").length };
-  });
-  assert.deepEqual(got, { names: ["나", "가", "다", "라"], even: true, looks: 1, heads: 0 });
+  assert.deepEqual(await rows(), want);
+  await page.setViewportSize({ width: 390, height: 700 });   // 좁은 화면에서도
+  assert.deepEqual(await rows(), want);
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.click('#pageFoot .sp-item[data-doc-f="대문/다"]');
   await page.waitForFunction(() => cur.f === "대문/다");
+
+  // 줄에 링크만 있을 때에만 페이지 줄이다(글 속의 링크·제목 링크·딸린 줄이 있는 불릿은 그대로). 이 문서의 하위 페이지가 아니면 ↗(.far)
+  await v.open("딴");
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#noteBody .wl.go")].map(b => b.dataset.f + (b.dataset.h ? "#" + b.dataset.h : "") + " " + b.parentElement.tagName + ":" + ["pg", "far"].filter(c => b.classList.contains(c)).join("."))),
+    ["대문 P:", "대문 LI:pg.far", "대문 LI:", "대문#대문 LI:", "대문 LI:", "대문/가 LI:pg.far", "대문/나 P:pg.far"]);
+  await page.click('#noteBody .wl.pg[data-f="대문/가"]');
+  await page.waitForFunction(() => cur.f === "대문/가");
 });
