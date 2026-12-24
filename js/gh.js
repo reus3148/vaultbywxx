@@ -585,7 +585,7 @@ addEventListener("DOMContentLoaded", () => {
   boot();
 });
 
-const SCRIPTS = ["md", "nav", "find", "merge", "edit", "table", "complete", "tree", "menu", "img", "boot"];
+const SCRIPTS = ["md", "nav", "find", "merge", "edit", "table", "complete", "tree", "menu", "img", "drag", "boot"];
 const scriptSrc = n => "js/" + n + ".js?v=" + APPV;
 // 앱 파일은 나란히 받고, 실행은 적힌 순서대로 한다(async = false)
 const loadScripts = () => Promise.all(SCRIPTS.map(n => new Promise((ok, no) => { const s = document.createElement("script"); s.src = scriptSrc(n); s.async = false; s.onload = ok; s.onerror = no; document.body.appendChild(s); })));

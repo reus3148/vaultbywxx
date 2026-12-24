@@ -186,6 +186,18 @@ body { margin: 0; background: var(--panel); color: var(--ink); font: 400 16px/1.
 .notebody mark { background: linear-gradient(transparent 38%, var(--hi) 38%, var(--hi) 94%, transparent 94%); color: inherit; padding: 0 .1em; border-radius: 2px; }
 .notebody code { font: 500 14px var(--mono); background: var(--accent-soft); color: var(--accent); border-radius: 5px; padding: 0 5px; }
 
+/* 토글(제목 섹션)을 꾹 눌러 끌어 옮기기(js/drag.js): 끄는 것은 흐리게, 손가락 옆에 이름표, 놓일 자리에는 줄(그 제목 아래로 넣을 때는 그 제목을 칠한다) */
+body.secdrag, body.secdrag * { cursor: grabbing !important; }
+body.secdrag { -webkit-user-select: none; user-select: none; }
+.notebody .secsrc { opacity: .35; }
+.notebody .secin { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.secghost { position: fixed; left: 0; top: 0; z-index: 60; max-width: min(300px, 70vw); padding: 6px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .2); font: 600 14.5px/1.4 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.secline { position: fixed; z-index: 59; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.secline::before { content: ""; position: absolute; left: -5px; top: -3px; box-sizing: border-box; width: 9px; height: 9px; border: 2px solid var(--accent); border-radius: 50%; background: var(--panel); }
+.secline[hidden] { display: none; }
+/* 폰: 제목을 길게 눌러도 글 고르기·돋보기가 뜨지 않게(고칠 수 있는 볼트에서만) */
+@media (hover: none) { body:not(.ro) .notebody [data-lv] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
+
 /* 표 & 읽기 화면 표 편집 단추 */
 .tblwrap { position: relative; margin: 10px 0; }
 .tblwrap table { border-collapse: collapse; font-size: 15px; line-height: 1.55; margin: 0; display: block; overflow-x: auto; }

@@ -63,6 +63,8 @@ body.addEventListener("contextmenu", e => {
   if (tg && !tg.closest(".sub")) {
     it.push({ t: tg._sec.hidden ? "섹션 펴기" : "섹션 접기", f: () => { setSec(tg, tg._sec.hidden); syncFold(); } });
     if (cur && EDITABLE(cur.f)) it.push({ t: "이 섹션 원문 편집", f: () => edOpen(+tg.dataset.line) });
+    const up = secNudgeTo(tg, -1), dn = secNudgeTo(tg, 1);   // 꾹 눌러 끌어 옮기는 것(drag.js)의 메뉴판: 바로 앞·뒤 섹션과 자리를 바꾼다
+    if (up || dn) it.push("-"); if (up) it.push({ t: "위로 옮기기", f: up }); if (dn) it.push({ t: "아래로 옮기기", f: dn });
     return cmShow(x, y, (tg.dataset.rawH || tg.textContent).trim().slice(0, 40), it);
   }
 
