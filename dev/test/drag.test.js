@@ -8,7 +8,7 @@ const it = suite();
 // ---- 원문 옮기기(secMoveText): 그 파일만 불러 본다(화면에 거는 것은 빈 것으로 받는다) ----
 const ctx = { $: () => ({ addEventListener() {} }), addEventListener() {}, clean: raw => String(raw ?? "").replace(/\r\n/g, "\n") };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "..", "js", "drag.js"), "utf8") + "\nthis.secMoveText = secMoveText;", ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "..", "js", "drag.js"), "utf8") + "\nthis.secMoveText = secMoveText; this.secCutText = secCutText; this.secDupText = secDupText;", ctx);
 const T = (...l) => l.join("\n") + "\n";
 const heads = t => t.split("\n").map((l, i) => /^#{1,6}\s/.test(l) ? i : -1).filter(i => i >= 0);
 const mv = (t, a, b, at, by = 0) => { const r = ctx.secMoveText(t, a, b, at, by, heads(t)); return r && [r.text, r.line]; };
@@ -40,6 +40,20 @@ test("바뀌는 것이 없으면 null, 빈 줄 없이 붙여 쓴 글과 CRLF도 
   assert.deepEqual(mv("## 가\r\n\r\n- 글\r\n\r\n## 나\r\n", 4, 5, 0), ["## 나\n\n## 가\n\n- 글\n", 0]);
   // 앞 글과 빈 줄 없이 붙은 섹션을 떼어 내도, 다음 제목 앞의 빈 줄은 남는다
   assert.deepEqual(mv("## 가\n- 가 글\n## 나\n- 나 글\n\n## 다\n- 다 글\n", 2, 5, 7), ["## 가\n- 가 글\n\n## 다\n- 다 글\n\n## 나\n- 나 글\n", 6]);
+});
+
+test("섹션·불릿 빼기와 복제(메뉴): 뺀 자리의 빈 줄은 하나만 남기고, 글은 줄바꿈 하나로 끝난다", () => {
+  const cut = (t, a, b) => ctx.secCutText(t, a, b), dup = (t, a, b) => { const r = ctx.secDupText(t, a, b); return r && [r.text, r.line]; };
+  assert.equal(cut(DOC, 8, 16), T("# 대문", "", "머리말", "", "## 가", "", "- 가 글", "", "## 다", "", "- 다 글"));
+  assert.equal(cut(DOC, 16, 19), T("# 대문", "", "머리말", "", "## 가", "", "- 가 글", "", "## 나", "", "- 나 글", "", "### 나의 아래", "", "- 아래 글"));
+  assert.equal(cut("- 하나\n  - 딸린\n- 둘\n", 0, 2), "- 둘\n");                       // 목록 가운데의 불릿: 빈 줄이 생기지 않는다
+  assert.equal(cut("문단\n\n- 하나뿐\n\n다음 문단\n", 2, 3), "문단\n\n다음 문단\n");   // 홀로 있던 줄: 앞뒤의 빈 줄이 하나로
+  assert.equal(cut("## 가\n- 글\n## 나\n- 글\n", 0, 2), "## 나\n- 글\n");               // 빈 줄 없이 붙여 쓴 글은 그대로 붙여 둔다
+  assert.equal(cut("- 하나뿐\r\n", 0, 1), "");
+  assert.equal(cut(DOC, 5, 5), null);
+  assert.deepEqual(dup(DOC, 16, 19), [DOC + "\n## 다\n\n- 다 글\n", 20]);
+  assert.deepEqual(dup(DOC, 4, 8), [T("# 대문", "", "머리말", "", "## 가", "", "- 가 글", "", "## 가", "", "- 가 글", "", "## 나", "", "- 나 글", "", "### 나의 아래", "", "- 아래 글", "", "## 다", "", "- 다 글"), 8]);
+  assert.deepEqual(dup("## 가\n- 글\n## 나\n- 글", 0, 2), ["## 가\n- 글\n\n## 가\n- 글\n\n## 나\n- 글\n", 3]);
 });
 
 // ---- 화면에서 끌기 ----
@@ -128,7 +142,7 @@ it("짧게 누르면 접고 펴기 그대로이고, 움직이며 누르거나 Es
 it("메뉴의 위로·아래로 옮기기: 같은 윗 제목 아래의 바로 앞·뒤 섹션과 자리를 바꾼다", { "의학.md": PAGE }, async v => {
   const { page } = v;
   await v.open("의학");
-  const items = async h => { await page.click(`#noteBody [data-raw-h="${h}"] .ht`, { button: "right" }); const t = await page.evaluate(() => [...document.querySelectorAll("#cMenu button")].map(b => b.textContent)); await page.keyboard.press("Escape"); return t.filter(x => /옮기기/.test(x)); };
+  const items = async h => { await page.click(`#noteBody [data-raw-h="${h}"] .ht`, { button: "right" }); const t = await page.evaluate(() => [...document.querySelectorAll("#cMenu button")].map(b => b.textContent)); await page.keyboard.press("Escape"); return t.filter(x => /^(위로|아래로) 옮기기$/.test(x)); };
   assert.deepEqual([await items("옆 폴더"), await items("임종평"), await items("필기"), await items("의학")], [["아래로 옮기기"], ["위로 옮기기", "아래로 옮기기"], ["위로 옮기기"], []]);
   await page.click('#noteBody [data-raw-h="임종평"] .ht', { button: "right" }); await page.getByRole("menuitem", { name: "위로 옮기기", exact: true }).click(); await v.idle();
   assert.deepEqual(await order(page), ["# 의학", "## 옆 폴더", "## 임종평", "## 함께 공부", "### 작은 것", "## 필기"]);
@@ -154,7 +168,7 @@ it("그 사이 다른 곳에서 글이 바뀌어 있으면 합치고, 옮기는 
   await v.put("의학.md", far);
   await lift(page, "임종평"); await dragTo(page, "옆 폴더", 0.02); await drop(v);
   assert.equal(v.show("의학.md"), far);
-  assert.match(await v.toast(), /그 사이 글이 바뀌어 옮기지 못했어요/);
+  assert.match(await v.toast(), /그 사이 그 부분이 바뀌어 저장하지 못했어요/);
   assert.deepEqual(await order(page), ["# 의학", "## 옆 폴더", "## 필기", "## 함께 공부", "### 작은 것", "## 임종평"]);
   assert.equal(await page.evaluate(() => FILES[cur.f]), far);
 });
@@ -195,7 +209,7 @@ it("손가락으로 꾹 눌러 끌어 옮긴다", { "긴 글.md": "## 처음\n\n
   [x, y] = await at(page, "제목 1");
   await touch("touchStart", x, y); await page.waitForTimeout(480); assert.equal(await lifted(page), true); await touch("touchEnd");
   await page.waitForFunction(() => !document.querySelector("#cMenu").hidden);
-  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#cMenu button")].map(b => b.textContent).filter(t => /옮기기|섹션/.test(t))), ["섹션 펴기", "이 섹션 원문 편집", "위로 옮기기", "아래로 옮기기"]);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#cMenu button")].map(b => b.textContent)), ["섹션 펴기", "이 섹션 원문 편집", "위로 옮기기", "아래로 옮기기", "섹션 복제", "섹션 글 복사", "섹션 링크 복사", "섹션 삭제"]);
   assert.equal(await page.evaluate(() => document.querySelector('[data-raw-h="제목 1"]').getAttribute("aria-expanded")), "false");   // 접히거나 펴지지 않았다
   // 그냥 쓸면 굴러간다(들리지 않는다)
   await page.keyboard.press("Escape");

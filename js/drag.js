@@ -1,4 +1,4 @@
-// 문서 안의 토글(제목과 그 아래 글)을 꾹 눌러 끌어 옮긴다(노션의 블록 옮기기처럼).
+// 문서 안의 토글(제목과 그 아래 글)을 꾹 눌러 끌어 옮긴다(노션의 블록 옮기기처럼). 메뉴(menu.js)의 섹션·불릿 옮기기·복제·지우기도 여기서 한다.
 // 제목을 0.4초 누르고 있으면 들리고, 끌면 놓일 자리가 보인다: 제목 줄의 위·아래 = 그 앞·뒤(줄), 제목 줄의 가운데 = 그 제목 아래로(줄이 칠해진다).
 // 놓으면 원문에서 그 제목 줄부터 다음 같은 높이의 제목 앞까지를 그 자리로 옮기고, 놓인 자리에 맞게 제목의 높이(#의 수)를 고쳐 바로 저장한다
 
@@ -21,6 +21,29 @@ function secMoveText(text, a, b, at, by, heads) {
   const out = [...head, ...(head.length ? [""] : []), ...block, ...(tail.length ? [""] : []), ...tail];
   while (out.length && !out[out.length - 1].trim()) out.pop();   // 글의 마지막 섹션을 떼어 갔으면 그 앞의 빈 줄이 끝에 남는다
   return { text: out.join("\n") + "\n", line: head.length + (head.length ? 1 : 0) };
+}
+
+// 원문의 a~b줄을 뺀다(섹션·불릿 지우기). 뺀 자리의 앞뒤에 빈 줄이 있었으면 하나만 남긴다. → 새 글, 뺄 것이 없으면 null
+function secCutText(text, a, b) {
+  const L = clean(text).replace(/\n+$/, "").split("\n");
+  b = Math.min(b, L.length);
+  if (a < 0 || a >= b) return null;
+  const head = L.slice(0, a), tail = L.slice(b), gap = (head.length && !head[head.length - 1].trim()) || (tail.length && !tail[0].trim());
+  while (head.length && !head[head.length - 1].trim()) head.pop();
+  while (tail.length && !tail[0].trim()) tail.shift();
+  const out = [...head, ...(gap && head.length && tail.length ? [""] : []), ...tail];
+  return out.length ? out.join("\n") + "\n" : "";
+}
+// 원문의 a~b줄(섹션)을 바로 뒤에 한 벌 더 넣는다 → { text, line }: 새 글과, 새로 생긴 제목의 줄 번호
+function secDupText(text, a, b) {
+  const L = clean(text).replace(/\n+$/, "").split("\n");
+  b = Math.min(b, L.length);
+  if (a < 0 || a >= b) return null;
+  const block = L.slice(a, b), head = L.slice(0, b), tail = L.slice(b);
+  while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
+  while (head.length && !head[head.length - 1].trim()) head.pop();
+  while (tail.length && !tail[0].trim()) tail.shift();
+  return { text: [...head, "", ...block, ...(tail.length ? [""] : []), ...tail].join("\n") + "\n", line: head.length + 1 };
 }
 
 const secCan = () => !!cur && EDITABLE(cur.f) && FILES[cur.f] != null && !ED && !TQDEAD && !TC && $("#edit").hidden;
@@ -136,35 +159,74 @@ function secNudgeTo(h, dir) {
   if (dir < 0) { for (let k = i - 1; k >= 0 && S[k].lv >= me.lv; k--) if (S[k].lv === me.lv) { to = S[k]; break; } }
   else to = S.slice(i + 1).find(s => !secIn(me, s)) || null;
   if (!to || to.lv !== me.lv || secTitle(to)) return null;
-  return () => secMove(cur, S, me, dir < 0 ? to.line : to.end, me.lv);
+  return () => { if (h.isConnected && secCan()) secMove(cur, S, me, dir < 0 ? to.line : to.end, me.lv); };   // 메뉴가 떠 있는 사이 글이 다시 그려졌으면 하지 않는다
 }
 
-// 이 문서의 글을 before에서 after로 바꾼다: 화면을 먼저 바꾸고, 저장은 목록 조작·체크박스와 같은 줄(TQ)에서 보낸다.
+// 메뉴의 섹션 복제·지우기·글 복사(menu.js). 제목 h가 옮기고 지울 수 있는 섹션이면 그 모델을, 아니면 null(읽기만·펼쳐 넣은 글·문서의 제목)
+function secOf(h) {
+  if (!h || !h.isConnected || !secCan() || h.closest(".sub")) return null;
+  const S = secModel(), me = S.find(s => s.h === h);
+  return me && !secTitle(me) ? { S, me } : null;
+}
+function secDelete(h) {
+  const m = secOf(h); if (!m) return;
+  const before = FILES[cur.f], after = secCutText(before, m.me.line, m.me.end);
+  if (after != null) secSwap(cur, before, after, "섹션을 지웠어요", null, true);
+}
+function secDup(h) {
+  const m = secOf(h); if (!m) return;
+  const before = FILES[cur.f], r = secDupText(before, m.me.line, m.me.end);
+  if (r) secSwap(cur, before, r.text, "섹션을 복제했어요", r.line, true);
+}
+// 그 제목의 섹션 원문(제목 줄부터). 고칠 수 없는 문서에서도 읽는다
+function secRaw(h) {
+  if (!cur || FILES[cur.f] == null || !h.isConnected || h.closest(".sub")) return "";
+  const me = secModel().find(s => s.h === h);
+  return me ? clean(FILES[cur.f]).split("\n").slice(me.line, me.end).join("\n").trim() : "";
+}
+// 불릿(딸린 불릿까지)·문단 el이 원문에서 차지하는 줄 [a, b). 본문의 줄은 저마다 data-line을 달고 있다(md.js)
+function lineSpan(el) {
+  const a = +el.dataset.line; let b = a;
+  el.querySelectorAll("[data-line]").forEach(x => { b = Math.max(b, +x.dataset.line); });
+  return [a, b + 1];
+}
+const lineCan = el => !!el && el.isConnected && secCan() && !el.closest(".sub") && el.dataset.line != null;
+function lineDelete(el) {
+  if (!lineCan(el)) return;
+  const [a, b] = lineSpan(el), before = FILES[cur.f], after = secCutText(before, a, b);
+  if (after != null) secSwap(cur, before, after, el.matches("li") ? "불릿을 지웠어요" : "문단을 지웠어요", null, true);
+}
+
+// 이 문서의 글을 before에서 after로 바꾼다(옮기기·복제·지우기가 모두 이 길로 간다): 화면을 먼저 바꾸고, 저장은 목록 조작·체크박스와 같은 줄(TQ)에서 보낸다.
 // 그 사이 다른 곳에서 글이 바뀌어 있으면 세 글을 합치고(merge.js), 합칠 수 없으면 화면을 지금 원문으로 되돌린다. line = 옮겨 간 제목의 줄(거기를 잠깐 칠한다)
 function secSwap(d, before, after, done, line, undo) {
   if (BY_F.get(d.f) !== d || FILES[d.f] !== before) return false;
   const put = (text, at) => { FILES[d.f] = text; INDEX = null; BACKLINKS = null; if (cur === d) { redraw(d); if (at != null) secFlash(at); } };
   put(after, line);
-  const path = d.f + ".md"; let tried = null, again = 0;   // 경로는 옮긴 때의 것. tried = 보냈지만 대답을 못 받은 글
+  const path = d.f + ".md"; let tried = null, again = 0, from = null;   // 경로는 바꾼 때의 것. tried = 보냈지만 대답을 못 받은 글, from = 그때 GitHub에 있던 글
   tqPush({ done: "", ui: uiSnap(), run: async () => {
     const back = (msg, now) => { if (BY_F.get(d.f) === d && FILES[d.f] === after) put(now != null ? now : before); setTimeout(() => bStat(msg, true), 0); return { quiet: true }; };
     const ok = send => {
       if (BY_F.get(d.f) === d) { keepSaved(d.f, send); if (send !== after && FILES[d.f] === after) put(send); }
       const m = !undo ? null : send === after ? { text: before, clash: [] } : merge3(after, before, send);   // 되돌린 글: 합쳤으면 그쪽에서 고친 것은 남긴다
-      setTimeout(() => secSaid(done + (send !== after ? " · 다른 곳에서 고친 것과 합쳤어요" : ""), m && !m.clash.length ? () => secSwap(d, send, m.text, "되돌렸어요") || bStat("그 사이 글이 바뀌어 되돌리지 못했어요.", true) : null), 0);
+      const u = undo && from != null && typeof UNDO !== "undefined" ? { d, path, a: from, b: send } : null;
+      if (u) { UNDO.push(u); REDO.length = 0; }   // 알림이 사라진 뒤에도 Ctrl+Z · 페이지 메뉴의 '되돌리기'로 무른다(img.js의 rawUndo)
+      const un = () => { if (u && UNDO.includes(u)) UNDO.splice(UNDO.indexOf(u), 1); return secSwap(d, send, m.text, "되돌렸어요") || bStat("그 사이 글이 바뀌어 되돌리지 못했어요.", true); };
+      setTimeout(() => secSaid(done + (send !== after ? " · 다른 곳에서 고친 것과 합쳤어요" : ""), m && !m.clash.length ? un : null), 0);
       return { quiet: true };
     };
     const g = await getFile(path);
     if (g.j && g.j.net) return { net: true };
-    if (!g.r || !g.r.ok || typeof g.j.text !== "string" || !g.j.sha) return back((g.j && g.j.error) || "옮긴 것을 저장하지 못했어요.");
+    if (!g.r || !g.r.ok || typeof g.j.text !== "string" || !g.j.sha) return back((g.j && g.j.error) || "바꾼 것을 저장하지 못했어요.");
     const raw = clean(g.j.text);
     if (tried != null && raw === tried) return ok(tried);   // 앞서 보낸 것이 닿아 있었다
     let send = after;
-    if (raw !== before) { const m = merge3(before, after, raw); if (m.clash.length) return back("그 사이 글이 바뀌어 옮기지 못했어요. 지금 글로 다시 보여 드려요.", raw); send = m.text; }
+    if (raw !== before) { const m = merge3(before, after, raw); if (m.clash.length) return back("그 사이 그 부분이 바뀌어 저장하지 못했어요. 지금 글로 다시 보여 드려요.", raw); send = m.text; }
+    from = raw;
     const p = await putFile(path, send, g.j.sha);
     if (p.j && p.j.net) { tried = send; return { net: true }; }
     if (p.r && p.r.status === 409 && !again++) return { conflict: true };   // 읽고 쓰는 사이에 또 바뀌었다: 한 번 더(tree.js의 tqRun)
-    if (!p.r || !p.r.ok) return back((p.j && p.j.error) || "옮긴 것을 저장하지 못했어요.");
+    if (!p.r || !p.r.ok) return back((p.j && p.j.error) || "바꾼 것을 저장하지 못했어요.");
     return ok(send);
   } });
   return true;
@@ -198,7 +260,7 @@ function secFlash(line) {   // 옮겨 간 제목: 윗 제목들을 펴고, 보�
     SDT = setTimeout(() => { off(); secLift(h, x, y, type); }, 400);
   });
   // 끄는 동안에는 화면이 손가락을 따라 굴러가지 않게 한다(끝에서 굴리는 것은 sdScroll이). 처음부터 걸어 두어야 브라우저가 묻는다
-  nb.addEventListener("touchmove", e => { if (SD && e.cancelable) e.preventDefault(); }, { passive: false });
+  nb.addEventListener("touchmove", e => { if ((SD || LPHOLD) && e.cancelable) e.preventDefault(); }, { passive: false });   // LPHOLD = 꾹 눌러 메뉴를 띄운 손가락이 아직 닿아 있다(menu.js)
   // 안드로이드는 길게 누르면 contextmenu가 온다: 끄는 동안에는 삼키고, 그 자리에서 놓으면 sdUp이 메뉴를 띄운다
   addEventListener("contextmenu", e => { if (SD) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 }

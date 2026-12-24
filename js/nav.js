@@ -714,7 +714,7 @@ function crumb(chain) {
   const c = $("#crumb"); CRUMB = chain || CRUMB;
   for (let k = 0; k < CRUMB.length; k++) {
     c.innerHTML = (k ? "…<i>›</i>" : "") + CRUMB.slice(k).map((n, i, a) =>
-      i === a.length - 1 ? `<b>${escH(n.t)}</b>` : n.f && BY_F.has(n.f) ? `<a href="${hrefOf(BY_F.get(n.f))}">${escH(n.t)}</a>` : escH(n.t)
+      i === a.length - 1 ? `<b>${escH(n.t)}</b>` : n.f && BY_F.has(n.f) ? `<a href="${hrefOf(BY_F.get(n.f))}" data-doc-f="${escH(n.f)}">${escH(n.t)}</a>` : escH(n.t)
     ).join("<i>›</i>");
     if (c.scrollWidth <= c.clientWidth + 1) break;
   }
