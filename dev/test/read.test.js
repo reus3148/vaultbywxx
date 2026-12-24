@@ -171,3 +171,22 @@ it("하위 페이지는 본문에 적었든 아니든 같은 페이지 줄로 �
   await page.click('#noteBody .wl.pg[data-f="대문/가"]');
   await page.waitForFunction(() => cur.f === "대문/가");
 });
+
+// 아래 단추 줄(.pnav)은 화면 아래에 붙어 있다: 끝까지 내리면 글의 마지막 줄이 그 위로 올라와야 한다
+it("끝까지 내리면 글의 끝이 아래 단추 줄에 가리지 않는다(하단이 없는 페이지도)", {
+  "긴 글.md": "- 줄\n".repeat(40) + "- 마지막 줄\n",
+  "링크된 글.md": "- 줄\n".repeat(40) + "- 마지막 줄\n",
+  "딴.md": "- [[링크된 글]] 봄\n",
+}, async v => {
+  const { page } = v;
+  const clear = () => page.evaluate(async () => {   // 끝까지 내린 뒤, 단추 줄의 위 끝에서 글(하단이 있으면 하단)의 아래 끝까지의 틈
+    scrollTo(0, 1e6); await new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    const foot = document.querySelector("#pageFoot"), end = foot.hidden ? [...document.querySelectorAll("#noteBody li")].pop() : foot.lastElementChild;
+    return [foot.hidden, Math.round(document.querySelector("#pnav").getBoundingClientRect().top - end.getBoundingClientRect().bottom) >= 24];
+  });
+  for (const w of [1280, 390]) {
+    await page.setViewportSize({ width: w, height: 520 });
+    await v.open("긴 글"); assert.deepEqual(await clear(), [true, true], "하단이 없는 페이지 · 너비 " + w);
+    await v.open("링크된 글"); assert.deepEqual(await clear(), [false, true], "백링크가 있는 페이지 · 너비 " + w);
+  }
+});
