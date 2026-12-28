@@ -28,9 +28,9 @@ it("앱 안의 우클릭은 어디서든 그 자리의 메뉴를 띄운다. 글 
   assert.deepEqual(await rc(page, '#noteBody a[href^="https"]'), { pd: "true", title: "바깥", items: ["새 탭에서 열기", "주소 복사"] });
   // 페이지로 가는 것들(본문의 페이지 줄 · 하위 페이지 줄 · 목록의 줄)은 같은 페이지 메뉴
   const DOCM = ["열기", "새 탭에서 열기", "|", "링크 복사", "주소 복사", "|", "원문 편집", "하위 페이지 추가", "|"];
-  assert.deepEqual(await rc(page, "#noteBody .wl.pg"), { pd: "true", title: "하나", items: [...DOCM, "아래로", "이름 바꾸기", "옮기기…", "삭제"] });
-  assert.deepEqual(await rc(page, "#pageFoot .sp-item"), { pd: "true", title: "둘", items: [...DOCM, "위로", "이름 바꾸기", "옮기기…", "삭제"] });
-  assert.deepEqual(await rc(page, '#tree a.row[data-doc-f="대문/하나"]'), { pd: "true", title: "하나", items: [...DOCM, "아래로", "이름 바꾸기", "옮기기…", "삭제", "|", "모두 접기"] });
+  assert.deepEqual(await rc(page, "#noteBody .wl.pg"), { pd: "true", title: "하나", items: [...DOCM, "아래로", "맨 위로 빼기", "이름 바꾸기", "옮기기…", "삭제"] });
+  assert.deepEqual(await rc(page, "#pageFoot .sp-item"), { pd: "true", title: "둘", items: [...DOCM, "위로", "맨 위로 빼기", "이름 바꾸기", "옮기기…", "삭제"] });
+  assert.deepEqual(await rc(page, '#tree a.row[data-doc-f="대문/하나"]'), { pd: "true", title: "하나", items: [...DOCM, "아래로", "맨 위로 빼기", "이름 바꾸기", "옮기기…", "삭제", "|", "모두 접기"] });
   // 빈 데 · 문서의 제목 · 맨 위 줄 · 아래 단추 줄: 지금 페이지의 메뉴
   for (const [sel, opt] of [["#noteBody", { position: { x: 5, y: 5 } }], ['#noteBody [data-raw-h="대문"] .ht'], ["#crumb"], ["#pnav", { position: { x: 5, y: 5 } }], ["#moreBtn"]])
     assert.deepEqual(await rc(page, sel, opt), { pd: "true", title: "대문", items: PAGE }, sel);
@@ -141,7 +141,7 @@ it("지우는 사이 다른 곳에서 글이 바뀌어 있으면 합치고, 지�
 // 손가락: 꾹 누르면(0.45초) 같은 메뉴. 뗄 때 누른 링크로 가지 않고, 쓸거나 빈 데를 누르고 있으면 뜨지 않는다
 it("폰에서는 꾹 누르면 같은 메뉴가 뜬다", { ...FILES, "대문.md": DOC + "\n" + Array.from({ length: 30 }, (_, i) => "## 제목 " + i + "\n\n- 글\n\n").join("") }, async v => {
   const { page } = v;
-  await page.setViewportSize({ width: 420, height: 700 });
+  await page.setViewportSize({ width: 420, height: 780 });
   await prep(v);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });

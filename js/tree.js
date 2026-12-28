@@ -87,8 +87,12 @@ async function treeOp(op, doing, done) {
   const fixText = (t, f) => { t = t.replace(LKEY, m => tab.get(m) || m); return f === par && dead.size ? t.split("\n").filter(l => !dead.has(l.trim())).join("\n") : t; };
   for (const f of srcs) FILES[f] = fixText(FILES[f], f);
   const ui = uiSnap(), hitCur = cur && sub.includes(cur);
+  // 맨 위 페이지의 이름을 바꾸면 순서 파일(.mdvault.json)에 적힌 이름도 같은 커밋에서 바꾼다(그러지 않으면 맨 끝으로 밀린다)
+  const top = n => n.split("/").length === (ROOT ? ROOT.split("/").length : 0) + 1;
+  const oname = op.k === "mv" && top(op.from) && top(op.to) && ORDER && ORDER.includes(d.t) ? [d.t, op.to.split("/").pop()] : null;
 
   applyOp(op);
+  if (oname) { ordApply(ORDER.map(n => n === oname[0] ? oname[1] : n)); indexTree(); }
   for (const k of [...OPEN]) { if (removed.has(k)) OPEN.delete(k); else if (map.has(k)) { OPEN.delete(k); OPEN.add(map.get(k)); } }
   saveOpen(); INDEX = null; BACKLINKS = null;
   if (hitCur && op.k === "rm") {   // 보던 페이지를 지웠다: 윗 페이지로 간다. 맨 위 페이지였으면 첫 페이지로, 남은 페이지가 없으면 빈 화면으로
@@ -115,6 +119,11 @@ async function treeOp(op, doing, done) {
         if (got.some(g => !g)) return { error: "링크를 고칠 문서를 불러오지 못했어요." };
         for (const g of got) { const t = fixText(g.raw, g.f); if (t !== g.raw) writes.push({ path: (map.get(g.f) || g.f) + ".md", text: t }); }
       }
+      if (oname) {
+        const o = await fileRead(ordPath()).catch(() => ({ net: true }));
+        if (o.net) return { net: true };
+        if (o.sha) { const names = ordRead(o.text); if (names.includes(oname[0])) writes.push({ path: ordPath(), text: ordJson(names.map(n => n === oname[0] ? oname[1] : n)) }); }
+      }
       j = await treePost({ id, ...(op.k === "rm" ? { deletes: [op.from] } : { moves: [[op.from, op.to]] }), writes });
       if (j.net) sent = writes;
       if (j.error != null) return j;
@@ -125,10 +134,10 @@ async function treeOp(op, doing, done) {
       localStorage.setItem("mdv:ops", JSON.stringify([...opsAll(), op]));
       const S = savedAll();
       for (const f of Object.keys(S)) { if (removed.has(f)) delete S[f]; else if (map.has(f)) { S[map.get(f)] = S[f]; delete S[f]; } }
-      for (const w of writes) S[w.path.replace(/\.md$/, "")] = { raw: w.text, at: op.at + 1 };
+      for (const w of writes) if (w.path !== ordPath()) S[w.path.replace(/\.md$/, "")] = { raw: w.text, at: op.at + 1 };
       localStorage.setItem("mdv:saved", JSON.stringify(S));
     } catch (e) {}
-    return { commit: j.commit, snap, n: writes.length };
+    return { commit: j.commit, snap, n: writes.filter(w => w.path !== ordPath()).length };
   } });
 }
 
@@ -149,7 +158,28 @@ function undoBtn(text, commit, snap, backF) {
 }
 
 // ---- 순서 바꾸기: 하위 페이지의 순서는 윗 페이지 글의 링크 순서다(gh.js의 ghReorder). 그래서 윗 페이지의 링크 줄을 옮기거나 끝에 더한다
-const canOrder = d => !!(d && WALLOK && d.p && !d.p.virt && EDITABLE(d.p.f) && !d.journal && !d.p.journal && !(d.root && d.root.journal));
+// 맨 위 페이지(대분류)는 윗 페이지가 없어, 순서를 노트 폴더의 .mdvault.json에 적는다(gh.js의 apiOrder)
+const canOrder = d => !!(d && !d.journal && !(d.root && d.root.journal) && (d.p ? WALLOK && !d.p.virt && EDITABLE(d.p.f) && !d.p.journal : !READONLY));
+const sibs = d => d.p ? d.p.c : rootKids();
+const topF = d => (ROOT ? ROOT + "/" : "") + d.t;   // 맨 위로 뺐을 때의 경로
+const canTop = d => !!(d && d.p && movable(d) && !BY_F.has(topF(d)));
+const pageTop = d => treeOp({ k: "mv", from: d.f, to: topF(d) }, "옮기는 중", "맨 위로 뺐어요");
+function rootOrder(d, x) {
+  const K = rootKids(), i = K.indexOf(d);
+  if (i < 0 || x === d || K[i + 1] === x || (!x && i === K.length - 1) || TQDEAD) return;
+  const want = K.filter(c => c !== d); want.splice(x ? want.indexOf(x) : want.length, 0, d);
+  const names = want.map(c => c.t), ui = uiSnap(), body = { order: names, d: d.t, x: x ? x.t : null };
+  ordApply(names); indexTree(); retree();
+  tqPush({ done: "순서를 바꿨어요", ui, run: async () => {
+    let r = null, j = {};
+    try { r = await apiFetch("/api/order", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); j = await r.json(); } catch (e) {}
+    if (!r) return { error: "연결을 확인해 주세요." };
+    if (!r.ok) return { error: (j && j.error) || "하지 못했어요.", conflict: r.status === 409 && j && j.conflict, net: isNet(j) };
+    const snap = { ...lsSnap(), ...ui };
+    if (TQ.length <= 1) { const same = j.order.join("\n") === rootKids().map(c => c.t).join("\n"); ordApply(j.order, j.sha); if (!same) { indexTree(); retree(); } }   // 다른 기기가 그 사이 바꾼 순서에 얹혔으면 그 순서로
+    return { commit: j.commit, snap };
+  } });
+}
 const ordPos = text => {   // order_map과 같은 규칙: 링크(이름만) → 제목
   const pos = new Map(), body = String(text || "");
   for (const m of body.matchAll(/(?<!!)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) { const n = m[1].trim().replace(/\\$/, "").trim().split("/").pop(); if (!pos.has(n)) pos.set(n, pos.size); }
@@ -181,6 +211,7 @@ function ordText(raw, all, d, x) {   // all = 적어 둔 형제들 { t, f, slug 
 async function pageOrder(d, x) {
   if (!canOrder(d) || (x && x.p !== d.p) || x === d) return;
   if (!$("#edit").hidden) { bStat("편집 창을 먼저 닫아 주세요.", true); return; }
+  if (!d.p) return rootOrder(d, x);
   const p = d.p, i = p.c.indexOf(d);
   if (p.c[i + 1] === x || (!x && i === p.c.length - 1) || TQDEAD) return;   // 제 자리
   if (FILES[p.f] == null) { try { await wikiGet(p.f); } catch (e) {} if (FILES[p.f] == null || d.p !== p || (x && x.p !== p)) return; }
@@ -230,38 +261,44 @@ const canDrop = (d, x, inside) => !!x && movable(d) && x !== d && x !== d.p && !
 
 // 옮기기…: 목적지(새 윗 페이지)를 검색해 고른다
 function pageMove(d) {
-  const inside = new Set(subtree(d));
-  const cands = DOCS.filter(x => canDrop(d, x, inside));
+  const inside = new Set(subtree(d)), TOP = { t: "맨 위로", f: "", top: 1 };
+  const cands = [...(canTop(d) ? [TOP] : []), ...DOCS.filter(x => canDrop(d, x, inside))];
   const v = document.createElement("div"); v.className = "dayv mvv"; v.setAttribute("role", "dialog");
   v.innerHTML = `<div class="cday"><div class="cdh"><b>'${escH(d.t)}' 옮기기</b><button type="button" data-x>닫기</button></div><input type="search" placeholder="어느 페이지 아래로? (이름 검색)" autocomplete="off" spellcheck="false"><div class="mvl"></div></div>`;
   document.body.append(v);
   const inp = v.querySelector("input"), list = v.querySelector(".mvl"), close = () => v.remove();
   const draw = () => {
     const q = nk(inp.value), hit = cands.filter(x => !q || nk(x.t).includes(q) || nk(x.f).includes(q)).slice(0, 80);
-    list.innerHTML = hit.map(x => `<button type="button" data-f="${escH(x.f)}"><b>${escH(x.t)}</b><small>${escH(x.p ? x.p.f : "")}</small></button>`).join("") || "<p>맞는 페이지가 없어요.</p>";
+    list.innerHTML = hit.map(x => `<button type="button" data-f="${escH(x.f)}"><b>${escH(x.t)}</b><small>${escH(x.top ? "어느 페이지 아래도 아닌 대분류로" : x.p ? x.p.f : "")}</small></button>`).join("") || "<p>맞는 페이지가 없어요.</p>";
   };
   inp.oninput = draw; draw(); inp.focus();
   v.addEventListener("click", e => {
     if (e.target === v || e.target.closest("[data-x]")) return close();
     const b = e.target.closest("button[data-f]");
-    if (b) { close(); treeOp({ k: "mv", from: d.f, to: b.dataset.f + "/" + d.t }, "옮기는 중", "'" + b.dataset.f.split("/").pop() + "' 아래로 옮겼어요"); }
+    if (b && !b.dataset.f) { close(); pageTop(d); }
+    else if (b) { close(); treeOp({ k: "mv", from: d.f, to: b.dataset.f + "/" + d.t }, "옮기는 중", "'" + b.dataset.f.split("/").pop() + "' 아래로 옮겼어요"); }
   });
   v.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing) { e.stopPropagation(); close(); } else if (e.key === "Enter" && !e.isComposing) { const b = list.querySelector("button"); if (b) b.click(); } });
 }
 
-// 끌어 옮기기(PC): 목록 줄을 끌어 다른 줄 위에 놓으면 그 페이지 아래로 옮긴다. 순서는 바꾸지 않는다
+// 끌어 옮기기(PC): 목록 줄을 끌어 다른 줄의 가운데에 놓으면 그 페이지 아래로, 위·아래 가장자리에 놓으면 그 줄의 앞·뒤(그 줄과 같은 윗 페이지 아래, 맨 위 줄이면 맨 위)로 간다
 {
   let DRAG = null, INSIDE = null, OVER = null, DOWN = null;
   const T = $("#tree"), rowOf = e => e.target.closest && e.target.closest("a.row[data-doc-f]");
   let HOW = "";   // drop = 그 아래로, before·after = 형제 사이(순서)
   const mark = (r, how) => { how = r ? how || "drop" : ""; if (OVER === r && HOW === how) return; if (OVER) OVER.classList.remove("drop", "before", "after"); OVER = r; HOW = how; if (r) r.classList.add(how); };
-  // 놓을 자리: 같은 윗 페이지의 형제 줄의 위·아래 가장자리 = 그 앞·뒤로 순서 바꾸기, 가운데 = 그 아래로 옮기기
+  // 놓을 자리: 줄의 위·아래 가장자리 = 그 앞·뒤로, 가운데 = 그 아래로
   const zone = (e, r, x) => {
     if (x && x !== DRAG && x.p === DRAG.p && canOrder(DRAG)) {
-      const b = r.getBoundingClientRect();   // 형제 줄 위에서는 늘 순서 바꾸기다(줄의 위쪽 반 = 앞, 아래쪽 반 = 뒤). 형제 아래로 넣는 것은 메뉴의 '옮기기…'로
-      return e.clientY - b.top < b.height / 2 ? "before" : "after";
+      // 형제 줄: 위·아래 가장자리(28%) = 그 앞·뒤로 순서 바꾸기, 가운데 = 그 아래로 넣기(넣을 수 없는 줄이면 위쪽 반 = 앞, 아래쪽 반 = 뒤)
+      const b = r.getBoundingClientRect(), y = (e.clientY - b.top) / b.height;
+      if (y < .28 || y > .72 || !canDrop(DRAG, x, INSIDE)) return y < .5 ? "before" : "after";
+      return "drop";
     }
-    return canDrop(DRAG, x, INSIDE) ? "drop" : "";
+    // 다른 윗 페이지의 줄: 가장자리(위·아래 28%)는 그 줄의 앞·뒤로 — 그 윗 페이지 아래로(맨 위 줄이면 맨 위로) 옮기고 그 자리에 세운다
+    const into = canDrop(DRAG, x, INSIDE), side = !!x && x !== DRAG && !INSIDE.has(x) && !x.journal && movable(DRAG) && DRAG.p !== x.p && (x.p ? canDrop(DRAG, x.p, INSIDE) : canTop(DRAG));
+    if (side) { const b = r.getBoundingClientRect(), y = (e.clientY - b.top) / b.height; if (!into || y < .28 || y > .72) return y < .5 ? "before" : "after"; }
+    return into ? "drop" : "";
   };
   const end = () => { mark(null); if (DRAG) T.classList.remove("dragging"); DRAG = INSIDE = null; };
   T.addEventListener("pointerdown", e => { const r = rowOf(e); DOWN = r ? r.dataset.docF : null; }, true);   // 목록을 다시 그려도 견줄 수 있게 경로로 적어 둔다
@@ -280,12 +317,21 @@ function pageMove(d) {
     if (how) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; mark(r, how); } else mark(null);
   });
   T.addEventListener("dragleave", e => { if (OVER && e.relatedTarget && !T.contains(e.relatedTarget)) mark(null); });
-  T.addEventListener("drop", e => {
+  T.addEventListener("drop", async e => {
     const r = rowOf(e), x = r && BY_F.get(r.dataset.docF), d = DRAG, how = d && r ? zone(e, r, x) : "";
     end();
     if (!how) return;
     e.preventDefault();
-    if (how !== "drop") { pageOrder(d, how === "before" ? x : x.p.c[x.p.c.indexOf(x) + 1] === d ? x.p.c[x.p.c.indexOf(x) + 2] : x.p.c[x.p.c.indexOf(x) + 1]); return; }
+    if (how !== "drop") {
+      const S = sibs(x).filter(c => c !== d), next = how === "before" ? x : S[S.indexOf(x) + 1] || null;
+      if (d.p !== x.p) {   // 먼저 그 윗 페이지 아래로(또는 맨 위로) 옮기고, 이어서 자리를 잡는다
+        const p = x.p;
+        await treeOp({ k: "mv", from: d.f, to: p ? p.f + "/" + d.t : topF(d) }, "옮기는 중", p ? "'" + p.t + "' 아래로 옮겼어요" : "맨 위로 뺐어요");
+        if (d.p !== p || BY_F.get(d.f) !== d || (next && next.p !== p)) return;
+      }
+      if (canOrder(d)) pageOrder(d, next);
+      return;
+    }
     treeOp({ k: "mv", from: d.f, to: x.f + "/" + d.t }, "옮기는 중", "'" + x.t + "' 아래로 옮겼어요");
   });
   T.addEventListener("dragend", end);

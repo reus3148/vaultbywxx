@@ -158,6 +158,57 @@ const natKey = s => s.split(/([0-9]+)/).map((p, i) => i % 2 ? +p : p.toLowerCase
 const natCmp = (a, b) => { const x = natKey(a), y = natKey(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if (x[i] === y[i]) continue; if (x[i] === undefined) return -1; if (y[i] === undefined) return 1; return typeof x[i] === typeof y[i] ? (x[i] < y[i] ? -1 : 1) : typeof x[i] === "number" ? -1 : 1; } return 0; };
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+// ---- 맨 위 페이지(대분류)의 순서: 윗 페이지가 없어 글의 링크 순서로 적을 수 없으니, 노트 폴더의 숨김 파일 .mdvault.json({ "order": [이름…] })에 적는다.
+// 순서를 한 번도 바꾸지 않은 볼트에는 이 파일이 없다(이름순). 지난번에 읽은 것은 기기에 두어(mdv:order) 열자마자 그 순서로 보인다
+let ORDER = null, ORDSHA = "";   // 적힌 순서(이름들), 그 파일의 sha
+const ordPath = () => (ROOT ? ROOT + "/" : "") + ".mdvault.json";
+const ordJson = names => JSON.stringify({ order: names }, null, 1) + "\n";
+const ordRead = text => { try { const o = JSON.parse(text).order; return Array.isArray(o) ? o.filter(x => typeof x === "string") : []; } catch (e) { return []; } };
+const rootKids = () => DATA.filter(r => !r.journal);
+function ordApply(names, sha) {   // 맨 위 페이지를 그 순서로 세운다(적히지 않은 것은 뒤에, 제 순서대로). 저널은 늘 맨 끝
+  ORDER = names; if (sha != null) ORDSHA = sha;
+  const at = t => { const i = names.indexOf(t); return i < 0 ? 1e9 : i; };
+  const K = rootKids().map((c, i) => [c, i]).sort((a, b) => at(a[0].t) - at(b[0].t) || a[1] - b[1]).map(x => x[0]), J = DATA.filter(r => r.journal);
+  DATA.length = 0; DATA.push(...K, ...J);
+  try { localStorage.setItem("mdv:order", JSON.stringify({ repo: CFG.repo, root: ROOT, sha: ORDSHA, order: names })); } catch (e) {}
+}
+function ordInit() {
+  if (!ORDSHA) return;
+  let c = null; try { c = JSON.parse(localStorage.getItem("mdv:order") || "null"); } catch (e) {}
+  if (c && c.repo === CFG.repo && c.root === ROOT && c.sha === ORDSHA && Array.isArray(c.order)) return ordApply(c.order);
+  const sha = ORDSHA;
+  blobGet(sha, ordPath(), "text").then(t => {
+    if (ORDSHA !== sha) return;
+    ordApply(ordRead(t));
+    if (typeof indexTree === "function") { indexTree(); if (typeof retree === "function" && typeof cur !== "undefined" && cur) retree(); }
+  }, () => {});
+}
+// 순서 파일을 고친다: { order: 이 기기가 보는 이름들(바라는 순서), d, x } — d를 x 앞으로(x가 없으면 맨 끝으로) 보낸 것이다.
+// 그 사이 다른 기기가 순서를 바꿨으면 그 순서에 이 한 번의 옮김만 얹는다. → { order, sha, commit, at }
+async function apiOrder(body) {
+  if (READONLY) return send({ error: NOTOKEN }, 403);
+  const { order, d, x } = body || {}, path = ordPath();
+  if (!Array.isArray(order) || order.length > 5000 || order.some(n => typeof n !== "string" || !n || n.length > 300) || !order.includes(d) || (x != null && !order.includes(x))) return send({ error: "할 수 없는 요청이에요." }, 400);
+  const g = await GH.f(GH.contents(path) + "?ref=" + enc(BRANCH));
+  if (!g.ok && g.status !== 404) return send({ error: "GitHub에서 읽지 못했어요 (" + g.status + ")." }, 502);
+  const j0 = g.ok ? await g.json() : null, was = j0 ? fromB64(j0.content || "") : null;
+  let names = order;
+  if (j0) {
+    const theirs = ordRead(was).filter(n => order.includes(n));
+    names = [...theirs, ...order.filter(n => !theirs.includes(n))].filter(n => n !== d);
+    names.splice(x != null ? names.indexOf(x) : names.length, 0, d);
+  }
+  const text = ordJson(names);
+  if (text === was) { ordKept(j0.sha, text); return send({ order: names, sha: j0.sha }); }   // 앞서 보낸 것이 닿아 있었다
+  const r = await GH.f(GH.contents(path), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "순서 바꿈: 맨 위", content: toB64(text), ...(EMPTY_REPO ? {} : { branch: BRANCH }), ...(j0 ? { sha: j0.sha } : {}) }) });
+  if (r.status === 409 || r.status === 422) return send({ error: "그 사이 다른 곳에서 순서가 바뀌었어요. 다시 해 주세요.", conflict: true }, 409);
+  if (!r.ok) return send({ error: denied(r) || "GitHub에 저장하지 못했어요 (" + r.status + ")." }, 502);
+  const j = await r.json(), sha = j.content && j.content.sha;
+  if (sha) ordKept(sha, text);
+  return send({ order: names, sha, commit: j.commit && j.commit.sha, at: j.commit && j.commit.committer ? Math.floor(Date.parse(j.commit.committer.date) / 1000) : 0 });
+}
+function ordKept(sha, text) { ORDSHA = sha; treePatch([[ordPath(), sha]]); blobKeep(sha, text); }
+
 function buildModel(entries) {
   const hidden = p => p.split("/").some(x => x.startsWith(".") || x === "node_modules" || x === "_site");
   const inRoot = p => !ROOT || p.startsWith(ROOT + "/");
@@ -173,6 +224,7 @@ function buildModel(entries) {
   };
   const names = new Set(), jcount = new Map();
   for (const e of entries) {
+    if (e.type === "blob" && e.path === ordPath()) { ORDSHA = e.sha; continue; }
     if (e.type !== "blob" || hidden(e.path)) continue;
     if (IMG_EXT.test(e.path)) { const nm = e.path.split("/").pop(); if (!IMGS.has(nm)) IMGS.set(nm, { sha: e.sha, path: e.path }); continue; }
     if (!/\.md$/i.test(e.path) || !inRoot(e.path)) continue;
@@ -202,6 +254,7 @@ function buildModel(entries) {
   for (const n of [...all.filter(n => !n.virt), ...all.filter(n => n.virt)]) { if (!(n.t in LINKS)) LINKS[n.t] = n.f; LINKS[n.f] = n.f; if (n.virt) FILES[n.f] = ""; }
   for (const n of all) if (!n.virt) delete n.virt;
   NAMES_ALL = [...names].sort();
+  ordInit();
 }
 
 // 글을 다 받은 뒤: 하위 페이지를 윗 페이지 글의 링크·제목 순서로 세운다(없으면 이름순)
@@ -303,7 +356,7 @@ async function apiTree(body) {
     if (moves.length && !(Array.isArray(moves[0]) && moves[0].length === 2 && moves[0].every(okNode))) return bad("옮길 수 없는 경로예요.");
     if (deletes.length && !okNode(deletes[0])) return bad("지울 수 없는 경로예요.");
     let size = 0;
-    for (const w of writes) { if (!w || !okPath(w.path) || typeof w.text !== "string") return bad("고칠 수 없는 내용이에요."); size += te.encode(w.text).length; }
+    for (const w of writes) { if (!w || !(okPath(w.path) || (w.path === ordPath() && !order)) || typeof w.text !== "string") return bad("고칠 수 없는 내용이에요."); size += te.encode(w.text).length; }   // 맨 위 페이지의 이름을 바꾸거나 옮기면 순서 파일도 같은 커밋에서 고친다
     if (size > 3000000) return bad("한 번에 고칠 글이 너무 많아요.");
     r = await GH.git("trees/" + hc.tree.sha + "?recursive=1");
     if (!r.ok) return gone("tree " + r.status);
@@ -352,6 +405,7 @@ async function apiTree(body) {
   if (r.status === 422 || r.status === 409) return send({ error: "그 사이 다른 곳에서 저장소가 바뀌었어요. 다시 해 주세요.", conflict: true }, 409);
   if (!r.ok) return gone("ref 갱신 " + r.status);
   treePatch(patch);
+  { const o = patch.find(p => p[0] === ordPath()); if (o) ORDSHA = o[1] || ""; }
   return send({ commit: nc.sha, at });
 }
 
@@ -444,6 +498,7 @@ async function apiFetch(u, init = {}) {
   try {
     if (ep === "file") return await apiFile(method, url.searchParams, body);
     if (ep === "tree") return await apiTree(body);
+    if (ep === "order") return await apiOrder(body);
     if (ep === "img") return await apiImg(method, url.searchParams, body);
   } catch (e) { return send({ error: "연결을 확인해 주세요.", ...(e && e.net ? { net: true } : {}) }, 502); }   // net = 대답이 오지 않았다: 저장 줄(tree.js의 tqRun)이 버리지 않고 기다렸다 다시 보낸다
   return send({ error: "not found" }, 404);
@@ -589,12 +644,12 @@ const SCRIPTS = ["md", "nav", "find", "merge", "edit", "table", "complete", "tre
 const scriptSrc = n => "js/" + n + ".js?v=" + APPV;
 // 앱 파일은 나란히 받고, 실행은 적힌 순서대로 한다(async = false)
 const loadScripts = () => Promise.all(SCRIPTS.map(n => new Promise((ok, no) => { const s = document.createElement("script"); s.src = scriptSrc(n); s.async = false; s.onload = ok; s.onerror = no; document.body.appendChild(s); })));
-const APPV = "13";
+const APPV = "14";
 
 // ---- 폴더 목록 ----
 // 받은 목록(글·그림의 경로와 sha)을 기기에 둔다(mdv:tree). 다음에 열 때는 그것으로 먼저 열고(boot), 인터넷이 없을 때도 그것으로 연다.
 // 이 기기에서 저장한 것은 그때그때 여기에도 적는다(treePatch): 그래야 다음에 열 때 방금 고친 글이 옛 모습으로 보이지 않는다
-const treeOf = es => es.filter(e => e.type === "blob" && (/\.md$/i.test(e.path) || IMG_EXT.test(e.path))).map(e => ({ path: e.path, sha: e.sha, type: "blob" }));
+const treeOf = es => es.filter(e => e.type === "blob" && (/\.md$/i.test(e.path) || IMG_EXT.test(e.path) || e.path === ordPath())).map(e => ({ path: e.path, sha: e.sha, type: "blob" }));
 const treeKey = es => es.map(e => e.path + "\n" + e.sha).sort().join("\n");   // 두 목록이 같은지 견줄 글
 function treeCache() {
   try { const c = JSON.parse(localStorage.getItem("mdv:tree") || "null"); return c && c.repo === CFG.repo && c.root === ROOT && (!CFG.branch || c.branch === CFG.branch) && Array.isArray(c.entries) ? c : null; } catch (e) { return null; }
@@ -603,7 +658,7 @@ function treeKeep(c) { try { localStorage.setItem("mdv:tree", JSON.stringify({ .
 function treePatch(changes) {   // changes = [[경로, sha]]. sha가 null이면 지운 파일, 빈 글이면 모르는 것(그대로 둔다)
   const c = treeCache(); if (!c) return;
   const m = new Map(c.entries.map(e => [e.path, e]));
-  for (const [path, sha] of changes) { if (!(/\.md$/i.test(path) || IMG_EXT.test(path))) continue; if (sha) m.set(path, { path, sha, type: "blob" }); else if (sha === null) m.delete(path); }
+  for (const [path, sha] of changes) { if (!(/\.md$/i.test(path) || IMG_EXT.test(path) || path === ordPath())) continue; if (sha) m.set(path, { path, sha, type: "blob" }); else if (sha === null) m.delete(path); }
   treeKeep({ ...c, head: "", entries: [...m.values()] });
 }
 const reloadFresh = () => { try { sessionStorage.setItem("mdv:boot", "wait"); } catch (e) {} location.reload(); };   // 기기의 목록을 믿지 않고 GitHub의 새 목록으로 다시 연다(되돌린 뒤)

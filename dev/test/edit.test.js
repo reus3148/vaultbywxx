@@ -230,3 +230,67 @@ it("보던 맨 위 페이지를 지우면 첫 페이지로, 마지막 페이지�
   assert.equal(v.show("다시 첫 페이지.md"), "- \n");
   assert.equal(await v.page.evaluate(() => document.querySelector("#pnav").hidden), false);
 });
+
+// ---- 맨 위 페이지(대분류): 순서는 .mdvault.json에, 넣고 빼기는 옮기기 ----
+const TOPS = { "가.md": "- 가\n", "나.md": "- 나 [[다]]\n", "다.md": "- 다\n", "다/속.md": "- 속\n" };
+const tops = v => v.page.evaluate(() => [...document.querySelectorAll("#tree > ul > li > a.row[data-doc-f]")].map(a => a.dataset.docF));
+const rowDrag = async (v, from, to, fy) => {   // 목록의 줄을 끌어 다른 줄의 세로 fy(0~1) 자리에 놓는다
+  const a = v.page.locator(`#tree a.row[data-doc-f="${from}"]`), b = v.page.locator(`#tree a.row[data-doc-f="${to}"]`), box = await b.boundingBox();
+  await a.dragTo(b, { targetPosition: { x: box.width / 2, y: Math.max(1, Math.min(box.height - 1, box.height * fy)) } }); await v.idle();
+};
+
+it("맨 위 페이지의 순서는 .mdvault.json에 적히고, 다시 열어도 그대로다", TOPS, async v => {
+  await v.open("가"); const n0 = v.log().length;
+  assert.deepEqual(await tops(v), ["가", "나", "다"]);
+  await v.menu("다", "위로"); await v.idle();
+  assert.deepEqual(await tops(v), ["가", "다", "나"]);
+  assert.deepEqual(JSON.parse(v.show(".mdvault.json")).order, ["가", "다", "나"]);
+  await v.menu("가", "아래로"); await v.idle();
+  assert.deepEqual(JSON.parse(v.show(".mdvault.json")).order, ["다", "가", "나"]);
+  assert.deepEqual(added(v, n0), ["순서 바꿈: 맨 위", "순서 바꿈: 맨 위"]);
+  await v.page.reload(); await v.ready();
+  assert.deepEqual(await tops(v), ["다", "가", "나"]);
+  // 이름을 바꿔도 제 자리에 남는다(순서 파일도 같은 커밋에서 고친다)
+  v.answer("새 가"); await v.menu("가", "이름 바꾸기"); await v.idle();
+  assert.deepEqual(await tops(v), ["다", "새 가", "나"]);
+  assert.deepEqual(JSON.parse(v.show(".mdvault.json")).order, ["다", "새 가", "나"]);
+  assert.equal(v.log()[0], "이름 바꿈: 가 → 새 가");
+  await v.page.reload(); await v.ready();
+  assert.deepEqual(await tops(v), ["다", "새 가", "나"]);
+  // 되돌리기: 순서 파일까지 그 전으로
+  await v.menu("나", "위로"); await v.idle();
+  const reloaded = v.page.waitForEvent("load");
+  await v.page.click("#bStat .undo"); await reloaded; await v.ready();
+  assert.deepEqual(await tops(v), ["다", "새 가", "나"]);
+  assert.deepEqual(v.errors, []);
+});
+
+it("하위 페이지를 맨 위로 빼고, 맨 위 페이지를 다른 페이지 아래로 넣는다", TOPS, async v => {
+  await v.open("가");
+  await v.page.evaluate(() => { OPEN.add("다"); retree(); });
+  await v.menu("다/속", "맨 위로 빼기"); await v.idle();
+  assert.equal(v.log()[0], "옮김: 다/속 → 속");
+  assert.equal(v.show("속.md"), "- 속\n");
+  assert.deepEqual(await tops(v), ["가", "나", "다", "속"]);
+  assert.equal(await v.toast(), "맨 위로 뺐어요되돌리기");
+  // 넣기: 줄의 가운데에 놓으면 그 아래로
+  await v.page.click('#tree a.row[data-doc-f="나"]'); await v.idle();
+  await rowDrag(v, "다", "가", 0.5);
+  assert.equal(v.log()[0], "옮김: 다 → 가/다");
+  assert.equal(v.show("나.md"), "- 나 [[다]]\n");   // 이름만 적은 링크는 그대로 닿는다
+  assert.deepEqual(await tops(v), ["가", "나", "속"]);
+  assert.deepEqual(v.errors, []);
+});
+
+it("목록에서 끌기: 맨 위 줄의 가장자리에 놓으면 그 앞·뒤로 선다", TOPS, async v => {
+  await v.open("가");
+  await rowDrag(v, "다", "가", 0.1);   // 맨 위 페이지끼리: 순서만
+  assert.deepEqual(await tops(v), ["다", "가", "나"]);
+  assert.deepEqual(JSON.parse(v.show(".mdvault.json")).order, ["다", "가", "나"]);
+  await v.page.evaluate(() => { OPEN.add("다"); retree(); });
+  await rowDrag(v, "다/속", "나", 0.08);   // 하위 페이지를 맨 위 줄의 위쪽 가장자리로: 맨 위로 빼서 그 앞에
+  assert.deepEqual(await tops(v), ["다", "가", "속", "나"]);
+  assert.deepEqual(JSON.parse(v.show(".mdvault.json")).order, ["다", "가", "속", "나"]);
+  assert.deepEqual(v.log().slice(0, 2), ["순서 바꿈: 맨 위", "옮김: 다/속 → 속"]);
+  assert.deepEqual(v.errors, []);
+});
