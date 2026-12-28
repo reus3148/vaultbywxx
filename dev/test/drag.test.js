@@ -209,7 +209,7 @@ it("손가락으로 꾹 눌러 끌어 옮긴다", { "긴 글.md": "## 처음\n\n
   [x, y] = await at(page, "제목 1");
   await touch("touchStart", x, y); await page.waitForTimeout(480); assert.equal(await lifted(page), true); await touch("touchEnd");
   await page.waitForFunction(() => !document.querySelector("#cMenu").hidden);
-  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#cMenu button")].map(b => b.textContent)), ["섹션 펴기", "이 섹션 원문 편집", "위로 옮기기", "아래로 옮기기", "섹션 복제", "섹션 글 복사", "섹션 링크 복사", "섹션 삭제"]);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#cMenu button")].map(b => b.textContent)), ["섹션 펴기", "이 섹션 원문 편집", "위로 옮기기", "아래로 옮기기", "섹션 복제", "고르기", "섹션 글 복사", "섹션 링크 복사", "섹션 삭제"]);
   assert.equal(await page.evaluate(() => document.querySelector('[data-raw-h="제목 1"]').getAttribute("aria-expanded")), "false");   // 접히거나 펴지지 않았다
   // 그냥 쓸면 굴러간다(들리지 않는다)
   await page.keyboard.press("Escape");

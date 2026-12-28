@@ -21,10 +21,10 @@ const PAGE = ["새 탭에서 열기", "|", "링크 복사", "주소 복사", "|"
 it("앱 안의 우클릭은 어디서든 그 자리의 메뉴를 띄운다. 글 쓰는 칸과 Shift+우클릭은 브라우저의 메뉴 그대로", FILES, async v => {
   const { page } = v;
   await prep(v);
-  assert.deepEqual(await rc(page, '#noteBody [data-raw-h="가"] .ht'), { pd: "true", title: "가", items: ["섹션 접기", "이 섹션 원문 편집", "|", "아래로 옮기기", "섹션 복제", "|", "섹션 글 복사", "섹션 링크 복사", "|", "섹션 삭제"] });
-  assert.deepEqual(await rc(page, '#noteBody li[data-line="8"]', { position: { x: 30, y: 8 } }), { pd: "true", title: "가 글", items: ["하위 불릿 접기", "줄 복사", "|", "이 페이지 원문 편집", "|", "불릿 삭제 · 딸린 2줄도"] });
-  assert.deepEqual(await rc(page, '#noteBody p[data-line="15"]'), { pd: "true", title: "나 문단", items: ["줄 복사", "|", "이 페이지 원문 편집", "|", "문단 삭제"] });
-  assert.deepEqual(await rc(page, "#noteBody pre"), { pd: "true", title: "코드", items: ["코드 복사"] });
+  assert.deepEqual(await rc(page, '#noteBody [data-raw-h="가"] .ht'), { pd: "true", title: "가", items: ["섹션 접기", "이 섹션 원문 편집", "|", "아래로 옮기기", "섹션 복제", "고르기", "|", "섹션 글 복사", "섹션 링크 복사", "|", "섹션 삭제"] });
+  assert.deepEqual(await rc(page, '#noteBody li[data-line="8"]', { position: { x: 30, y: 8 } }), { pd: "true", title: "가 글", items: ["하위 불릿 접기", "줄 복사", "|", "위로 옮기기", "아래로 옮기기", "복제", "고르기", "|", "이 페이지 원문 편집", "|", "불릿 삭제 · 딸린 2줄도"] });
+  assert.deepEqual(await rc(page, '#noteBody p[data-line="15"]'), { pd: "true", title: "나 문단", items: ["줄 복사", "|", "위로 옮기기", "아래로 옮기기", "복제", "고르기", "|", "이 페이지 원문 편집", "|", "문단 삭제"] });
+  assert.deepEqual(await rc(page, "#noteBody pre"), { pd: "true", title: "코드", items: ["코드 복사", "|", "위로 옮기기", "아래로 옮기기", "복제", "고르기", "|", "코드 삭제"] });
   assert.deepEqual(await rc(page, '#noteBody a[href^="https"]'), { pd: "true", title: "바깥", items: ["새 탭에서 열기", "주소 복사"] });
   // 페이지로 가는 것들(본문의 페이지 줄 · 하위 페이지 줄 · 목록의 줄)은 같은 페이지 메뉴
   const DOCM = ["열기", "새 탭에서 열기", "|", "링크 복사", "주소 복사", "|", "원문 편집", "하위 페이지 추가", "|"];
@@ -150,12 +150,9 @@ it("폰에서는 꾹 누르면 같은 메뉴가 뜬다", { ...FILES, "대문.md"
   const tap = async sel => { const b = await page.locator(sel).first().boundingBox(); await touch("touchStart", b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(40); await touch("touchEnd"); };
   const hold = async sel => { const [x, y] = await at(sel); await touch("touchStart", x, y); await page.waitForTimeout(600); return [x, y]; };
   const state = () => page.evaluate(() => { const m = document.querySelector("#cMenu"); return [m.hidden ? null : m.querySelector("small").textContent, cur.t, document.documentElement.classList.contains("lphold")]; });
-  // 불릿: 꾹 누르면 메뉴. 손을 떼기 전에 움직여도 화면은 그대로이고 메뉴도 남는다
+  // 불릿: 꾹 누르면 들리고(끌면 옮긴다: block.test.js), 그 자리에서 떼면 메뉴
   let [x, y] = await hold('#noteBody li[data-line="8"]');
-  assert.deepEqual(await state(), ["가 글", "대문", true]);
-  const y0 = await page.evaluate(() => scrollY);
-  await touch("touchMove", x, y - 40); await touch("touchMove", x, y - 90); await page.waitForTimeout(100);
-  assert.deepEqual([await page.evaluate(() => scrollY), (await state())[0]], [y0, "가 글"]);
+  assert.deepEqual([await page.evaluate(() => !!SD), (await state())[0]], [true, null]);
   await touch("touchEnd"); await page.waitForTimeout(150);
   assert.deepEqual(await state(), ["가 글", "대문", false]);
   await tap("#cMenu .danger"); await v.idle();

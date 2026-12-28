@@ -195,6 +195,22 @@ body.secdrag { -webkit-user-select: none; user-select: none; }
 .secline { position: fixed; z-index: 59; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .secline::before { content: ""; position: absolute; left: -5px; top: -3px; box-sizing: border-box; width: 9px; height: 9px; border: 2px solid var(--accent); border-radius: 50%; background: var(--panel); }
 .secline[hidden] { display: none; }
+/* 블록(js/block.js): 고른 줄, 줄 왼쪽의 손잡이, 긁어 고르는 네모, 고른 것의 단추 줄 */
+.notebody .bsel, .notebody [data-lv].bsel + .sec { background: var(--accent-soft); border-radius: 6px; box-shadow: 0 0 0 2px var(--accent-soft); }
+.notebody .bsel .bsel { box-shadow: none; }
+.bh { position: absolute; z-index: 8; width: 18px; height: 22px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: grab; opacity: .7; touch-action: none; }
+.bh:hover { opacity: 1; background: var(--hover); }
+.bh svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
+.bh[hidden], .bband[hidden], .bsbar[hidden] { display: none; }
+@media (hover: none) { .bh { display: none; } }
+.bband { position: absolute; z-index: 58; border: 1px solid var(--accent); border-radius: 3px; background: var(--accent-soft); opacity: .45; pointer-events: none; }
+html.bbanding, html.bbanding * { -webkit-user-select: none !important; user-select: none !important; }
+.bsbar { position: fixed; left: 50%; top: var(--poptop, 56px); transform: translateX(-50%); z-index: 55; display: flex; align-items: center; gap: 2px; max-width: calc(100vw - 16px); padding: 4px 5px 4px 12px; border: 1px solid var(--rule); border-radius: 11px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .16); font: 500 13.5px/1.4 var(--sans); white-space: nowrap; }
+.bsbar b { margin-right: 6px; font-weight: 600; color: var(--accent); }
+.bsbar button { min-width: 30px; height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.bsbar button:hover { background: var(--hover); }
+.bsbar button.danger { color: #c02828; }
+@media (min-width: 1024px) { body.pin .bsbar { left: calc(50% + var(--sidew) / 2); } }
 /* 폰: 제목을 길게 눌러도 글 고르기·돋보기가 뜨지 않게(고칠 수 있는 볼트에서만) */
 @media (hover: none) { body:not(.ro) .notebody [data-lv] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
 

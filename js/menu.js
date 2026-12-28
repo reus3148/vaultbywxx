@@ -78,6 +78,8 @@ function cmOpen(t, x, y, touch) {
 
   if (t.closest("#noteBody")) {
     const sub = t.closest(".sub"), host = sub && BY_F.get(sub.dataset.f);   // 펼쳐 넣은 다른 문서의 글: 여기서는 고치지 않는다
+    const bm = bsMenu(t);   // 여럿을 골라 둔 것 위: 고른 것의 메뉴(block.js)
+    if (bm) { cmShow(x, y, bm.title, [...it, ...bm.items]); return true; }
     const wl = t.closest(".wl");
     if (wl) {
       const d = linkDoc(wl), name = wl.textContent.trim();
@@ -96,6 +98,7 @@ function cmOpen(t, x, y, touch) {
         if (td) it.push({ t: "이 칸 고치기", f: () => tcEdit(td) }, "-", ...tcItems(td), "-");
       }
       it.push({ t: "표를 글로 복사", f: () => copyText([...tb.rows].map(r => [...r.cells].map(c => c.textContent.trim()).join("\t")).join("\n")).then(() => bStat("표를 복사했어요")) });
+      if (wrap && can && !sub) it.push("-", ...blkItems(wrap), "-", { t: "표 삭제", danger: 1, f: () => blkRun([wrap], "del") });
       cmShow(x, y, "표", it); return true;
     }
 
@@ -107,7 +110,7 @@ function cmOpen(t, x, y, touch) {
       if (can) it.push({ t: "이 섹션 원문 편집", f: () => edOpen(+hd.dataset.line) });
       it.push("-");
       if (up) it.push({ t: "위로 옮기기", f: up }); if (dn) it.push({ t: "아래로 옮기기", f: dn });   // 꾹 눌러 끌어 옮기는 것(drag.js)의 메뉴판: 바로 앞·뒤 섹션과 자리를 바꾼다
-      if (sec) it.push({ t: "섹션 복제", f: () => secDup(hd) });
+      if (sec) it.push({ t: "섹션 복제", f: () => secDup(hd) }, ...blkItems(hd));
       it.push("-", { t: "섹션 글 복사", f: () => copyText(secRaw(hd) || hd.textContent.trim()).then(cmSaid) });
       if (!/[\[\]|#^]/.test(name)) { const l = "[[" + slugOf(cur) + "#" + name + "]]"; it.push({ t: "섹션 링크 복사", f: () => copyText(l).then(ok => bStat(ok ? "링크 복사됨: " + l : "복사하지 못했어요.", !ok)) }); }
       if (sec) it.push("-", { t: "섹션 삭제", danger: 1, f: () => secDelete(hd) });
@@ -115,7 +118,7 @@ function cmOpen(t, x, y, touch) {
     }
 
     const pre = t.closest("pre");
-    if (pre) { cmShow(x, y, "코드", [...it, { t: "코드 복사", f: () => copyText(pre.textContent).then(cmSaid) }]); return true; }
+    if (pre) { cmShow(x, y, "코드", [...it, { t: "코드 복사", f: () => copyText(pre.textContent).then(cmSaid) }, ...(blkCan(pre) ? ["-", ...blkItems(pre), "-", { t: "코드 삭제", danger: 1, f: () => blkRun([pre], "del") }] : [])]); return true; }
 
     const el = t.closest("li[data-line], p[data-line]");
     if (el) {
@@ -124,11 +127,13 @@ function cmOpen(t, x, y, touch) {
       it.push({ t: "줄 복사", f: () => copyText(el.innerText.trim()).then(cmSaid) });
       if (host) it.push("-", { t: "이 문서로 가기", f: () => { location.hash = hrefOf(host); } });
       else if (can) {
-        it.push("-", { t: "이 페이지 원문 편집", f: () => edOpen(null) });
+        it.push("-", ...blkItems(el), "-", { t: "이 페이지 원문 편집", f: () => edOpen(null) });
         if (lineCan(el)) { const [a, b] = lineSpan(el); it.push("-", { t: (li ? "불릿 삭제" : "문단 삭제") + (b - a > 1 ? " · 딸린 " + (b - a - 1) + "줄도" : ""), danger: 1, f: () => lineDelete(el) }); }
       }
       cmShow(x, y, name, it); return true;
     }
+    const bk = !sub && blkOf(t);   // 그 밖의 블록(인용·콜아웃·수식·가로줄): 옮기기·복제·지우기
+    if (bk && blkCan(bk)) { cmShow(x, y, (bk.innerText || "").trim().split("\n")[0].slice(0, 40) || "블록", [...it, { t: "블록 복사", f: () => blkRun([bk], "copy") }, "-", ...blkItems(bk), "-", { t: "블록 삭제", danger: 1, f: () => blkRun([bk], "del") }]); return true; }
     if (host && (hd || !touch)) { docMenu(host, x, y, { pre: it }); return true; }   // 펼쳐 넣은 글의 나머지: 그 문서의 메뉴
   }
   else if (link(t.closest("a[href]"))) return true;
@@ -153,7 +158,7 @@ function cmOpen(t, x, y, touch) {
     addEventListener("pointermove", mv, true); addEventListener("pointerup", off, true); addEventListener("pointercancel", off, true); addEventListener("scroll", off, true);
     T = setTimeout(() => {
       off();
-      if ((typeof SD !== "undefined" && SD) || !t.isConnected || !LPDOWN) return;   // 제목을 들고 있다(drag.js)
+      if ((typeof SD !== "undefined" && SD) || !t.isConnected || !LPDOWN) return;   // 제목·블록을 들고 있다(drag.js · block.js)
       if (CM.hidden) t.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y }));   // 안드로이드가 먼저 띄웠으면 그대로 둔다
       if (CM.hidden) return;
       lpShown();   // 그림 메뉴(img.js)처럼 다른 데서 띄운 것도 같은 뒷일을 한다

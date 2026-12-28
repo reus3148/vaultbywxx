@@ -80,30 +80,46 @@ function secAim() {   // 손가락 자리에 맞춰 따라다니는 이름표와
   const sd = SD, nb = $("#noteBody");
   sd.ghost.style.transform = `translate(${Math.round(sd.x + 16)}px, ${Math.round(sd.y + (sd.type === "mouse" ? 14 : -58))}px)`;   // 마우스는 화살표의 오른쪽 아래, 손가락은 가리지 않게 그 위
   let pick = null;
-  if (sd.moved) { let bd = 1e9; for (const s of secSlots(sd.S, sd.me)) { const dy = Math.abs(sd.y - s.y); if (dy < bd) { bd = dy; pick = s; } } }
+  if (sd.moved) {
+    const all = sd.slots(); let bd = 1e9;
+    for (const s of all) { const dy = Math.abs(sd.y - s.y); if (dy < bd) { bd = dy; pick = s; } }
+    if (pick && sd.xpick) {   // 블록(block.js): 같은 높이에 깊이만 다른 자리가 겹친다(불릿의 끝 = 그 뒤·그 아래). 손가락의 가로 자리로 고른다
+      const near = all.filter(s => Math.abs(sd.y - s.y) <= bd + 5);
+      pick = near.filter(s => s.x <= sd.x - 4).sort((p, q) => q.x - p.x)[0] || near.sort((p, q) => p.x - q.x)[0];
+    }
+  }
   if (sd.slot && sd.slot.into && (!pick || pick.into !== sd.slot.into)) sd.slot.into.classList.remove("secin");
   sd.slot = pick;
   sd.line.hidden = !pick || !!pick.into;
   if (pick && pick.into) pick.into.classList.add("secin");
   else if (pick) { const r = nb.getBoundingClientRect(), right = r.right - parseFloat(getComputedStyle(nb).paddingRight); sd.line.style.cssText = `left:${Math.round(pick.x)}px;top:${Math.round(pick.y - 1.5)}px;width:${Math.max(40, Math.round(right - pick.x))}px`; }
 }
-function secLift(h, x, y, type) {
-  if (SD || !h.isConnected || !secCan()) return;
-  const S = secModel(), me = S.find(s => s.h === h);
-  if (!me || secTitle(me)) return;
+// 든다: 따라다니는 이름표와 놓일 자리의 줄을 만들고, 손가락을 따라간다. 제목 섹션(secLift)과 블록(block.js의 blkLift)이 함께 쓴다.
+// o = { els: 흐리게 할 것들, label: 이름표, slots(): 놓을 자리들, drop(자리), tap(): 손가락으로 들었다 그 자리에서 놓았을 때, xpick, moved: 이미 끌고 있다(손잡이) }
+function dragLift(o, x, y, type) {
+  if (SD || !secCan() || !o.els.length || !o.els[0].isConnected) return false;
   try { getSelection().removeAllRanges(); } catch (e) {}
   if (type !== "mouse" && navigator.vibrate) try { navigator.vibrate(12); } catch (e) {}
   const ghost = document.createElement("div"), line = document.createElement("div");
-  ghost.className = "secghost"; ghost.textContent = (h.querySelector(".ht") || h).textContent.trim(); line.className = "secline"; line.hidden = true;
+  ghost.className = "secghost"; ghost.textContent = o.label; line.className = "secline"; line.hidden = true;
   document.body.append(ghost, line);
-  SD = { d: cur, text: FILES[cur.f], S, me, h, type, x0: x, y0: y, x, y, moved: false, slot: null, ghost, line, raf: 0 };
-  document.body.classList.add("secdrag"); h.classList.add("secsrc"); if (h._sec) h._sec.classList.add("secsrc");
+  SD = { d: cur, text: FILES[cur.f], ...o, type, x0: x, y0: y, x, y, moved: !!o.moved, slot: null, ghost, line, raf: 0 };
+  document.body.classList.add("secdrag"); for (const el of o.els) el.classList.add("secsrc");
   addEventListener("pointermove", sdMove, true); addEventListener("pointerup", sdUp, true); addEventListener("pointercancel", sdEnd, true);
   addEventListener("keydown", sdKey, true); addEventListener("blur", sdEnd); addEventListener("selectstart", sdStop, true);
   secAim(); SD.raf = requestAnimationFrame(sdScroll);
+  return true;
+}
+function secLift(h, x, y, type, moved) {
+  if (SD || !h.isConnected || !secCan()) return false;
+  const S = secModel(), me = S.find(s => s.h === h), d = cur;
+  if (!me || secTitle(me)) return false;
+  return dragLift({ els: [h, h._sec].filter(Boolean), label: (h.querySelector(".ht") || h).textContent.trim(), S, me, h, moved,
+    slots: () => secSlots(S, me), drop: slot => secMove(d, S, me, slot.at, slot.lv),
+    tap: (px, py) => h.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: px, clientY: py })) }, x, y, type);
 }
 const sdStop = e => e.preventDefault();
-const sdLive = () => !!SD && SD.h.isConnected && cur === SD.d && FILES[cur.f] === SD.text;   // 끄는 사이에 글이 다시 그려졌으면(뒤에서 받은 새 글) 그만둔다
+const sdLive = () => !!SD && SD.els[0].isConnected && cur === SD.d && FILES[cur.f] === SD.text;   // 끄는 사이에 글이 다시 그려졌으면(뒤에서 받은 새 글) 그만둔다
 function sdMove(e) {
   if (!sdLive()) return sdEnd();
   SD.x = e.clientX; SD.y = e.clientY;
@@ -125,7 +141,7 @@ function sdEnd() {
   removeEventListener("pointermove", sdMove, true); removeEventListener("pointerup", sdUp, true); removeEventListener("pointercancel", sdEnd, true);
   removeEventListener("keydown", sdKey, true); removeEventListener("blur", sdEnd); removeEventListener("selectstart", sdStop, true);
   sd.ghost.remove(); sd.line.remove(); document.body.classList.remove("secdrag");
-  sd.h.classList.remove("secsrc"); if (sd.h._sec) sd.h._sec.classList.remove("secsrc");
+  for (const el of sd.els) el.classList.remove("secsrc");
   if (sd.slot && sd.slot.into) sd.slot.into.classList.remove("secin");
   return sd;
 }
@@ -133,11 +149,11 @@ function sdUp(e) {
   const live = sdLive(), sd = sdEnd();
   if (!sd || !live) return;
   if (!sd.moved) {   // 들었다가 그 자리에서 놓았다: 마우스는 그냥 누른 것(접고 펴기), 손가락은 그 제목의 메뉴(길게 누르면 뜨던 것)
-    if (sd.type !== "mouse") { sdEat(400); sd.h.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: sd.x, clientY: sd.y })); }
+    if (sd.type !== "mouse") { sdEat(400); if (sd.tap) sd.tap(sd.x, sd.y); }
     return;
   }
   sdEat(sd.type === "mouse" ? 60 : 400);   // 마우스의 click은 뗀 바로 뒤에 온다
-  if (sd.slot) secMove(sd.d, sd.S, sd.me, sd.slot.at, sd.slot.lv);
+  if (sd.slot) sd.drop(sd.slot);
 }
 // 끌고 난 뒤에 따라오는 누름(click) 하나는 삼킨다: 놓은 자리의 제목이 접히거나 펴지지 않게. 본문 밖(알림의 되돌리기 단추)은 건드리지 않는다
 function sdEat(ms) {
@@ -201,7 +217,8 @@ function lineDelete(el) {
 // 그 사이 다른 곳에서 글이 바뀌어 있으면 세 글을 합치고(merge.js), 합칠 수 없으면 화면을 지금 원문으로 되돌린다. line = 옮겨 간 제목의 줄(거기를 잠깐 칠한다)
 function secSwap(d, before, after, done, line, undo) {
   if (BY_F.get(d.f) !== d || FILES[d.f] !== before) return false;
-  const put = (text, at) => { FILES[d.f] = text; INDEX = null; BACKLINKS = null; if (cur === d) { redraw(d); if (at != null) secFlash(at); } };
+  // 하위 페이지의 순서는 이 글의 링크 순서다: 페이지 줄을 옮겼으면 목록도 따라 바꾼다(gh.js의 ghReorder)
+  const put = (text, at) => { FILES[d.f] = text; INDEX = null; BACKLINKS = null; if (d.c && d.c.length > 1 && ghReorder()) indexTree(); if (cur === d) { redraw(d); if (typeof at === "function") at(); else if (at != null) secFlash(at); } };
   put(after, line);
   const path = d.f + ".md"; let tried = null, again = 0, from = null;   // 경로는 바꾼 때의 것. tried = 보냈지만 대답을 못 받은 글, from = 그때 GitHub에 있던 글
   tqPush({ done: "", ui: uiSnap(), run: async () => {
@@ -253,6 +270,7 @@ function secFlash(line) {   // 옮겨 간 제목: 윗 제목들을 펴고, 보�
     if (SD || !e.isPrimary || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     const h = e.target.closest && e.target.closest("[data-lv]");
     if (!h || h.closest(".sub") || e.target.closest("a, button, input, textarea") || !secCan()) return;
+    if (typeof BS !== "undefined" && BS.size > 1 && BS.has(h)) return;   // 여럿을 골라 둔 것은 block.js가 함께 든다
     const x = e.clientX, y = e.clientY, type = e.pointerType;
     const off = () => { clearTimeout(SDT); removeEventListener("pointermove", mv, true); removeEventListener("pointerup", off, true); removeEventListener("pointercancel", off, true); removeEventListener("scroll", off, true); };
     const mv = m => { if (Math.abs(m.clientX - x) + Math.abs(m.clientY - y) > 8) off(); };   // 움직였으면 꾹 누른 것이 아니다(글 고르기·굴리기)
