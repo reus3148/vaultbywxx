@@ -270,7 +270,18 @@ $("#eTools").addEventListener("click", e => {
   if (t !== "whole") ta.focus();
 });
 
+// 한글을 조합하는 도중의 Tab: 조합 중인 글자가 있는 채로 글을 바꾸면 글자가 겹치거나 자리가 어긋나고, 그냥 두면 칸 밖으로 나가 버린다.
+// 그래서 조합이 끝날 때까지 미뤘다가 들여 쓴다(끝나지 않으면 칸을 잠깐 떠났다 돌아와 끝낸다)
+let TABWAIT = false;
 ta.addEventListener("keydown", e => {
+  if (e.isComposing && (e.key === "Tab" || e.code === "Tab") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault(); if (TABWAIT) return; TABWAIT = true;
+    const back = e.shiftKey; let done = false;
+    const go = () => { if (done) return; done = true; setTimeout(() => { TABWAIT = false; if (!tableTab(ta, back)) lines(back ? l => l.replace(/^(\t| {1,4})/, "") : l => "\t" + l); }, 0); };
+    ta.addEventListener("compositionend", go, { once: true });
+    setTimeout(() => { if (!done) { ta.blur(); ta.focus(); go(); } }, 120);
+    return;
+  }
   if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && tableTab(ta, e.shiftKey)) { e.preventDefault(); return; }
   if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault(); lines(e.shiftKey ? l => l.replace(/^(\t| {1,4})/, "") : l => "\t" + l);
