@@ -95,6 +95,8 @@ function cmOpen(t, x, y, touch) {
       const wrap = tb.closest(".tblwrap");
       if (wrap && can && !sub) {
         const td = t.closest("td, th");
+        // 읽는 화면의 표를 우클릭하면 메뉴 대신 표 편집 모드로 들어간다(그 칸을 고치고, 표 아래 단추 줄로 행·열을 넣고 지운다). 편집 모드 안에서 다시 우클릭하면 메뉴
+        if (td && !(TC && TC.wrap === wrap)) { tcEdit(td); return true; }
         if (td) it.push({ t: "이 칸 고치기", f: () => tcEdit(td) }, "-", ...tcItems(td), "-");
       }
       it.push({ t: "표를 글로 복사", f: () => copyText([...tb.rows].map(r => [...r.cells].map(c => c.textContent.trim()).join("\t")).join("\n")).then(() => bStat("표를 복사했어요")) });

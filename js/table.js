@@ -371,11 +371,16 @@ tcBody().addEventListener("click", e => {
   const td = tb0 || (e.target.closest && e.target.closest(".tblwrap td, .tblwrap th"));
   if (!td || td.classList.contains("ed") || td.closest(".sub") || !cur || !EDITABLE(cur.f)) return;
   const tb = e.target.closest("[data-tc]");
-  if (tb) { e.preventDefault(); const w = tb.closest(".tblwrap"); if (!w || w.closest(".sub")) return; const k = tb.dataset.tc; if (k === "menu") { const t = tcCell(w), r = tb.getBoundingClientRect(); if (t) cmShow(r.left, r.bottom + 4, "표", tcItems(t)); } else tcOp(tcCell(w, k), k === "row" ? "rowEnd" : "colEnd"); return; }
+  if (tb) { e.preventDefault(); const w = tb.closest(".tblwrap"); if (!w || w.closest(".sub")) return; const k = tb.dataset.tc;
+    if (k === "menu") { const t = tcCell(w), r = tb.getBoundingClientRect(); if (t) cmShow(r.left, r.bottom + 4, "표", tcItems(t)); }
+    else if (k === "done") tcEnd();
+    else if (k === "undo") { if (TC && TC.ta && TC.ta.value !== TC.ta.dataset.was) { TC.ta.value = TC.ta.dataset.was; tcMove(TC.td); } else if (TC && TC.hist.length) tcUndo(true); }
+    else tcOp(tcCell(w, k), k);
+    return; }
   if (e.target.closest("a, img, input, button, summary") || (typeof HIDE !== "undefined" && HIDE && e.target.closest("mark"))) return;   // 링크·그림·가린 답은 제 할 일을 한다
   if (!getSelection().isCollapsed) return;   // 글자를 끌어 고르는 중
   if (TC && TC.wrap === td.closest(".tblwrap")) return tcMove(td);   // 고치는 중인 표 안에서는 한 번 눌러 칸을 옮긴다
-  // 읽는 화면의 표는 그냥 눌러서는 고쳐지지 않는다: PC는 우클릭 메뉴의 '이 칸 고치기', 폰은 칸을 길게 누르기
+  // 읽는 화면의 표는 그냥 눌러서는 고쳐지지 않는다: PC는 칸을 우클릭(표 편집 모드), 폰은 칸을 길게 누르기
 });
 function tcEdit(td) {
   if (!td || !td.isConnected || td.closest(".sub") || !cur || !EDITABLE(cur.f)) return;

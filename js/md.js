@@ -164,10 +164,13 @@ function fold(root, editable) {
   if (editable) {
     root.querySelectorAll(".tblwrap").forEach(tw => {
       if (tw.closest(".sub")) return;
-      // 표 아래 단추 줄: 행·열 더하기와 행·열 메뉴(js/table.js의 tcOp·tcMenu)
+      // 표 아래 단추 줄(표 편집 모드에서만 보인다): 고치던 칸을 기준으로 행·열을 넣고·옮기고·지운다(js/table.js의 tcOp)
       const tb = document.createElement("div");
       tb.className = "tbar2";
-      tb.innerHTML = '<button type="button" data-tc="row">＋ 행</button><button type="button" data-tc="col">＋ 열</button><button type="button" data-tc="menu" title="행·열 넣기·옮기기·지우기">행·열 ⋯</button>';
+      const B = (k, t, tip, cls) => `<button type="button" data-tc="${k}" title="${tip}" aria-label="${tip}"${cls ? ' class="' + cls + '"' : ""}>${t}</button>`;
+      tb.innerHTML = '<span class="tgrp"><b>행</b>' + B("rowAbove", "＋ 위", "위에 행 넣기") + B("rowBelow", "＋ 아래", "아래에 행 넣기") + B("rowUp", "↑", "행 위로") + B("rowDown", "↓", "행 아래로") + B("rowDel", "지우기", "행 지우기", "bad") + "</span>"
+        + '<span class="tgrp"><b>열</b>' + B("colLeft", "＋ 왼쪽", "왼쪽에 열 넣기") + B("colRight", "＋ 오른쪽", "오른쪽에 열 넣기") + B("colL", "←", "열 왼쪽으로") + B("colR", "→", "열 오른쪽으로") + B("colDel", "지우기", "열 지우기", "bad") + "</span>"
+        + '<span class="tgrp">' + B("undo", "되돌리기", "되돌리기 (Ctrl+Z)") + B("menu", "⋯", "더 보기") + B("done", "완료", "표 편집 끝내기 (Esc)", "go") + "</span>";
       tw.append(tb);
     });
   }

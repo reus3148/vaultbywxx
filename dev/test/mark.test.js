@@ -123,7 +123,7 @@ it("수식은 KaTeX로 그린다: 수식이 든 글을 열 때에만 한 번 받
 
   // 표의 칸을 고쳐도 수식은 다시 그려진다. 다른 글에 갔다 와도 또 받지 않는다
   await page.click("#noteBody .tblwrap td", { button: "right" });
-  await page.getByRole("menuitem", { name: "이 칸 고치기", exact: true }).click(); await page.waitForSelector("#noteBody .tblwrap td.ed");
+ await page.waitForSelector("#noteBody .tblwrap td.ed");
   await page.keyboard.press("Control+A"); await page.keyboard.type("$y_2$"); await page.click("#crumb"); await v.idle();
   assert.equal(v.show("대문/수식.md"), SU.replace("| $x_1$ |", "| $y_2$ |"));
   await page.waitForFunction(() => { const m = document.querySelector("#noteBody td .math.ok .katex-mathml"); return m && m.textContent.includes("y"); });

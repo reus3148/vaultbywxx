@@ -48,7 +48,7 @@ it("끊긴 사이의 표 칸 고치기", BASE, async v => {
   await v.open("대문");
   await v.offline(true);
   await page.click("#noteBody .tblwrap td", { button: "right" });
-  await page.getByRole("menuitem", { name: "이 칸 고치기", exact: true }).click();
+
   await page.waitForSelector("#noteBody .tblwrap td.ed");
   await page.keyboard.press("Control+A"); await page.keyboard.type("고친 칸"); await page.click("#crumb");
   await waiting(v, /^연결이 끊겼어요/);

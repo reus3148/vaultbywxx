@@ -164,7 +164,7 @@ it("체크박스는 그 줄만 고친다", BASE, async v => {
 it("표: 칸을 바로 고치면 그 줄만 바뀐다", BASE, async v => {
   await v.open("대문");
   await v.page.click("#noteBody .tblwrap td", { button: "right" });
-  await v.page.getByRole("menuitem", { name: "이 칸 고치기", exact: true }).click();
+
   await v.page.waitForSelector("#noteBody .tblwrap td.ed");
   await v.page.keyboard.press("Control+A"); await v.page.keyboard.type("고친 칸");
   await v.page.click("#crumb");   // 표를 떠나면 저장한다
@@ -308,4 +308,29 @@ it("편집 창: 들여 쓴 뒤 바로 글을 치면 들여쓰기가 남는다(�
   await v.page.evaluate(() => { const t = document.querySelector("#eText"); t.setSelectionRange(0, t.value.length); });
   await v.page.keyboard.press("Tab"); await v.page.keyboard.press("Tab");
   assert.equal(await v.page.inputValue("#eText"), "\t\t- ㅇ\n\t\t\t- 글자!");
+});
+
+it("표를 우클릭하면 표 편집 모드: 단추 줄로 행·열을 넣고 지우고, 완료하면 한 번에 저장한다", { "표.md": "글\n\n| 가 | 나 |\n| :-- | --: |\n| 1 | 2 |\n| 3 | 4 |\n\n끝\n" }, async v => {
+  const { page } = v; await v.open("표"); const n0 = v.log().length;
+  const bar = k => page.click('#noteBody .tblwrap .tbar2 [data-tc="' + k + '"]');
+  assert.equal(await page.locator("#noteBody .tbar2").isVisible(), false);
+  await page.locator("#noteBody td", { hasText: "1" }).click({ button: "right" });
+  await page.waitForSelector("#noteBody .tblwrap.live td.ed");
+  assert.equal(await page.evaluate(() => document.querySelector("#cMenu").hidden), true);   // 메뉴는 뜨지 않는다
+  assert.equal(await page.locator("#noteBody .tbar2").isVisible(), true);
+  await bar("rowBelow"); await page.keyboard.type("새 행");
+  await bar("colRight"); await page.keyboard.type("새 열");
+  await page.locator("#noteBody td", { hasText: "3" }).click(); await bar("rowDel");
+  await page.locator("#noteBody th", { hasText: "나" }).click(); await bar("colDel");
+  if (process.env.SHOT) await page.screenshot({ path: "/tmp/claude-0/s/297445525390/scratchpad/tbl.png" });
+  await bar("undo");   // 열 지우기를 무른다
+  await bar("done"); await v.idle();
+  assert.equal(v.show("표.md"), "글\n\n| 가 | 나 | |\n| :-- | --- | --: |\n| 1 | | 2 |\n| 새 행 | 새 열 | |\n\n끝\n".replace("| 가 | 나 | |", "| 가 |   | 나 |").replace("| 1 | | 2 |", "| 1 |   | 2 |").replace("| 새 행 | 새 열 | |", "| 새 행 | 새 열 |   |"));
+  assert.equal(added(v, n0).length, 1);
+  assert.equal(await page.locator("#noteBody .tbar2").isVisible(), false);
+  // 편집 모드 안에서 다른 칸을 다시 우클릭하면 메뉴
+  await page.locator("#noteBody td", { hasText: "새 행" }).click({ button: "right" }); await page.waitForSelector("#noteBody td.ed");
+  await page.locator("#noteBody td", { hasText: "2" }).click({ button: "right" });
+  assert.equal(await page.evaluate(() => !document.querySelector("#cMenu").hidden && [...document.querySelectorAll("#cMenu button")].some(b => b.textContent.includes("표 지우기"))), true);
+  assert.deepEqual(v.errors, []);
 });

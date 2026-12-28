@@ -226,8 +226,14 @@ html.bbanding, html.bbanding * { -webkit-user-select: none !important; user-sele
 .tcw::after { content: attr(data-v) " "; grid-area: 1 / 1; visibility: hidden; white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 11px; }
 .tcin { grid-area: 1 / 1; display: block; width: 100%; height: 100%; box-sizing: border-box; margin: 0; padding: 6px 11px; border: 0; outline: 0; resize: none; overflow: hidden; background: transparent; color: inherit; font: inherit; line-height: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 표 아래 단추 줄은 그 표를 고치는 동안에만 보인다(읽을 때는 표가 뷰어일 뿐이다) */
-.tbar2 { display: none; gap: 6px; margin-top: 5px; }
+.tbar2 { display: none; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
 .tblwrap.live .tbar2 { display: flex; }
+.tbar2 .tgrp { display: inline-flex; align-items: center; gap: 4px; }
+.tbar2 .tgrp b { margin-right: 2px; color: var(--muted); font: 600 12px/1.4 var(--sans); }
+.tbar2 button.bad:hover { border-color: #c0392b; color: #c0392b; }
+.tbar2 button.go { padding: 2px 11px; border: 1px solid var(--accent); border-radius: 7px; background: var(--accent); color: #fff; font: 600 12px/1.4 var(--sans); min-height: 0; box-shadow: none; }
+.tbar2 button.go:hover { color: #fff; opacity: .9; }
+.tblwrap.live table { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 2px; border-radius: 2px; }
 .tbar2 button { padding: 2px 9px; border: 1px solid var(--rule); border-radius: 7px; background: var(--panel); color: var(--muted); font: 600 12px/1.4 var(--sans); cursor: pointer; }
 .tbar2 button:hover { border-color: var(--accent); color: var(--accent); }
 

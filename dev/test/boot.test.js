@@ -58,7 +58,7 @@ it("이 기기에서 저장한 것은 다음에 열 때 그대로 보인다: 글
   await v.open("대문");
   await page.click("#noteBody input.cb"); await v.idle();                                         // 체크박스
   await page.click("#noteBody .tblwrap td", { button: "right" });                                  // 표 칸
-  await page.getByRole("menuitem", { name: "이 칸 고치기", exact: true }).click(); await page.waitForSelector("#noteBody .tblwrap td.ed");
+ await page.waitForSelector("#noteBody .tblwrap td.ed");
   await page.keyboard.press("Control+A"); await page.keyboard.type("고친 칸"); await page.click("#crumb"); await v.idle();
   v.answer("새 것"); await page.click("#tree [data-newtop]"); await v.idle(); await v.closeEditor();   // 새 페이지
   await page.click('#tree a.row[data-doc-f="셋"]'); await shown(v, "셋");
