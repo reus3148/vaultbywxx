@@ -192,7 +192,8 @@ body.secdrag { -webkit-user-select: none; user-select: none; }
 .notebody .secsrc { opacity: .35; }
 .notebody .secin { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
 .secghost { position: fixed; left: 0; top: 0; z-index: 60; max-width: min(300px, 70vw); padding: 6px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .2); font: 600 14.5px/1.4 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.secline { position: fixed; z-index: 59; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--ink) 38%, transparent); pointer-events: none; }   /* 놓일 자리: 눈에 띄는 파란 줄 대신 옅은 회색 줄 */
+.secline { position: fixed; z-index: 59; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.secline::before { content: ""; position: absolute; left: -5px; top: -3px; box-sizing: border-box; width: 9px; height: 9px; border: 2px solid var(--accent); border-radius: 50%; background: var(--panel); }
 .secline[hidden] { display: none; }
 /* 블록(js/block.js): 고른 줄, 줄 왼쪽의 손잡이, 긁어 고르는 네모, 고른 것의 단추 줄 */
 .notebody .bsel, .notebody [data-lv].bsel + .sec { background: var(--accent-soft); border-radius: 6px; box-shadow: 0 0 0 2px var(--accent-soft); }

@@ -232,8 +232,11 @@ function lines(fn) {
   const v = ta.value, s = v.lastIndexOf("\n", ta.selectionStart - 1) + 1;
   const e0 = v.indexOf("\n", Math.max(ta.selectionEnd - (ta.selectionEnd > ta.selectionStart && v[ta.selectionEnd - 1] === "\n" ? 1 : 0), ta.selectionStart));
   const e = e0 < 0 ? v.length : e0;
-  const out = v.slice(s, e).split("\n").map(fn).join("\n");
-  if (out !== v.slice(s, e)) taRep(ta, out, s, e, "select");
+  const out = v.slice(s, e).split("\n").map(fn).join("\n"), p0 = ta.selectionStart, caret = p0 === ta.selectionEnd;
+  if (out === v.slice(s, e)) return;
+  taRep(ta, out, s, e, "select");
+  // 긁어 둔 것이 없었으면(깜빡이만 있었으면) 줄을 긁어 두지 않고 깜빡이를 제 글자 옆에 그대로 둔다: 줄이 긁힌 채로 글을 치면 방금 한 들여쓰기까지 지워진다
+  if (caret) { const q = Math.max(s, Math.min(s + out.length, p0 + out.length - (e - s))); ta.setSelectionRange(q, q); }
 }
 
 function cycleHead(l) {

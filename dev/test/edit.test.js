@@ -294,3 +294,18 @@ it("목록에서 끌기: 맨 위 줄의 가장자리에 놓으면 그 앞·뒤�
   assert.deepEqual(v.log().slice(0, 2), ["순서 바꿈: 맨 위", "옮김: 다/속 → 속"]);
   assert.deepEqual(v.errors, []);
 });
+
+it("편집 창: 들여 쓴 뒤 바로 글을 치면 들여쓰기가 남는다(줄이 긁힌 채로 남지 않는다)", { "가.md": "- 가\n" }, async v => {
+  await v.open("가"); await v.edit("- ㅇ\n- ");
+  await v.page.evaluate(() => { const t = document.querySelector("#eText"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
+  await v.page.keyboard.press("Tab"); await v.page.keyboard.type("글");
+  assert.equal(await v.page.inputValue("#eText"), "- ㅇ\n\t- 글");
+  await v.page.click('#edit [data-t="in"]'); await v.page.keyboard.type("자");   // 단추로 들여 써도 같다
+  assert.equal(await v.page.inputValue("#eText"), "- ㅇ\n\t\t- 글자");
+  await v.page.keyboard.press("Shift+Tab"); await v.page.keyboard.type("!");
+  assert.equal(await v.page.inputValue("#eText"), "- ㅇ\n\t- 글자!");
+  // 여러 줄을 긁어 두고 들여 쓰면 긁힌 채로 남는다(이어서 또 들여 쓸 수 있게)
+  await v.page.evaluate(() => { const t = document.querySelector("#eText"); t.setSelectionRange(0, t.value.length); });
+  await v.page.keyboard.press("Tab"); await v.page.keyboard.press("Tab");
+  assert.equal(await v.page.inputValue("#eText"), "\t\t- ㅇ\n\t\t\t- 글자!");
+});
