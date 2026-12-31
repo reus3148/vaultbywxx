@@ -463,7 +463,7 @@ function calLoad(m, again) {
   }).then(() => {
     LOGAT[m] = Date.now();
     if (LOGAGAIN && m === now) { LOGAGAIN = false; logTouch(); }
-    if ($("#tree .cal")) retree();
+    const cw = $("#tree li.calw"); if (cw && cur) cw.innerHTML = cal() + recent();   // 달력 칸만 다시 그린다: 목록을 통째로 갈면 그때 누르거나 끌던 줄이 사라져 그 누름이 먹히지 않는다
     if (!$("#dayV").hidden && CALDAY.startsWith(m)) dayOpen(true);
     if (JOURNAL && cur && cur.root && cur.root.journal && /^\d{4}-\d{2}-\d{2}$/.test(cur.t) && cur.t.startsWith(m)) {
       if (cur.virt && !(FILES[cur.f] || "").trim()) {
