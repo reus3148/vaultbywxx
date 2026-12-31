@@ -1,7 +1,7 @@
 // 앱 파일(html·js·css·아이콘)을 기기에 둔다: 인터넷이 없어도 앱이 열린다.
 // 온라인이면 늘 새 파일을 받아 쓰고(받은 것은 기기에 덮어 둔다), 못 받거나 3초 넘게 걸리면 기기에 둔 것을 낸다.
 // 글·그림은 여기서 다루지 않는다 — 앱이 내용(sha)으로 따로 둔다('mdv-blob'). GitHub로 가는 요청은 건드리지 않는다.
-const SHELL = "mdv-shell-2";
+const SHELL = "mdv-shell-3";
 const FONT = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//;
 
 self.addEventListener("install", () => self.skipWaiting());

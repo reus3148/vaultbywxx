@@ -185,7 +185,7 @@ body.addEventListener("click", e => {
   const te = e.target.closest("[data-tedit]");
   if (te) { e.preventDefault(); e.stopPropagation(); tableEditDirect(+te.dataset.tedit); return; }
   if (e.target.closest("#headFold")) { e.preventDefault(); toggleAllFolds(); return; }
-  if (e.target.matches("img.pic")) { window.open(e.target.src, "_blank", "noopener"); return; }
+  if (e.target.matches("img.pic")) { picOpen(e.target); return; }
   const bt = e.target.closest(".bt"); if (bt) { const li = bt.parentElement; shut(li, !li.classList.contains("shut")); syncFold(); return; }
   const b = e.target.closest(".wl");
   if (!b) {

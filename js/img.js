@@ -204,9 +204,50 @@ body.addEventListener("contextmenu", e => {
   const m = (im.getAttribute("src") || "").match(/(?:^|\/)img\/([^?#]+)$/), name = im.dataset.name || (m ? decodeURIComponent(m[1]) : "");
   const d = cur, can = d && EDITABLE(d.f) && name && !im.closest("div.sub");
   cmShow(e.clientX, e.clientY, name || "그림", [
-    { t: "새 탭에서 크게 보기", f: () => window.open(im.src, "_blank", "noopener") },
+    { t: "크게 보기", f: () => picOpen(im) },
     { t: "그림 링크 복사", f: () => copyText("![[" + name + "]]").then(ok => bStat(ok ? "복사했어요" : "복사하지 못했어요.", !ok)) },
     can ? "-" : null,
     can ? { t: "그림 지우기", danger: 1, f: () => imgRemove(d, name) } : null,
   ]);
 }, true);
+
+// ---- 그림 크게 보기 (#picV) ----
+// 새 탭을 열지 않는다: 깔아 쓰는 앱(PWA)에서는 새 탭이 앱 밖의 브라우저로 나가 버린다.
+// 처음에는 화면에 맞춰 보이고, 화면보다 큰 그림은 누르면 그 자리를 원래 크기로 본다(한 번 더 누르면 다시 맞춘다). 바깥·닫기 단추·Esc로 닫는다
+const PV = $("#picV"), PVI = PV.querySelector("img");
+const picBig = () => PVI.naturalWidth > PVI.clientWidth + 1 || PVI.naturalHeight > PVI.clientHeight + 1;
+const picCan = () => PV.classList.toggle("can", PV.classList.contains("zoom") || picBig());
+function picOpen(im) {
+  PV.classList.remove("zoom", "can");
+  PVI.src = im.currentSrc || im.src; PVI.alt = im.alt || "";
+  PV.hidden = false; PV._back = document.activeElement;
+  PV.querySelector("button").focus({ preventScroll: true });
+  if (PVI.complete) picCan();
+}
+function picClose() {
+  if (PV.hidden) return;
+  PV.hidden = true; PVI.removeAttribute("src");
+  const b = PV._back; PV._back = null;
+  if (b && b.focus && document.contains(b)) b.focus({ preventScroll: true });
+}
+PVI.addEventListener("load", picCan);
+addEventListener("resize", () => { if (!PV.hidden) picCan(); });
+PV.addEventListener("click", e => {
+  if (e.target !== PVI) { picClose(); return; }
+  if (PV.classList.contains("zoom")) { PV.classList.remove("zoom"); picCan(); return; }
+  if (!picBig()) { picClose(); return; }
+  const r = PVI.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+  PV.classList.add("zoom", "can");
+  PV.scrollLeft = PVI.offsetLeft + PVI.offsetWidth * fx - PV.clientWidth / 2;   // 누른 자리가 화면 가운데에 오게
+  PV.scrollTop = PVI.offsetTop + PVI.offsetHeight * fy - PV.clientHeight / 2;
+});
+PV.addEventListener("contextmenu", e => { if (!e.shiftKey) { e.preventDefault(); e.stopPropagation(); } }, true);
+addEventListener("keydown", e => {
+  if (PV.hidden) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); picClose(); return; }
+  if (!/^(Arrow|Page|Home|End|Tab| )/.test(e.key) && !e.ctrlKey && !e.metaKey) return;
+  if (e.key === "Tab") { e.preventDefault(); return; }
+  e.stopImmediatePropagation();   // 뒤의 글을 건드리는 글쇠(Ctrl+Z, 블록 옮기기…)는 그림을 보는 동안 듣지 않는다
+}, true);
+addEventListener("hashchange", picClose);
+addEventListener("popstate", picClose);

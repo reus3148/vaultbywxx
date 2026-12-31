@@ -211,3 +211,36 @@ it("제목 안의 코드 · 링크 · 형광펜이 글과 한 줄로 이어진�
   await page.click('#noteBody h3 .wl[data-f="대문/가"]');   // 제목 안의 링크도 그대로 눌린다
   await page.waitForFunction(() => cur.f === "대문/가");
 });
+
+// 그림을 누르면 앱 안에서 크게 본다. 새 탭을 열면 깔아 쓰는 앱(PWA)에서는 브라우저로 나가 버린다
+const bigPng = (w, h) => {
+  const zlib = require("zlib"), crc = b => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c >>> 1 ^ (c & 1 ? 0xedb88320 : 0); } return ~c >>> 0; };
+  const chunk = (t, d) => { const b = Buffer.concat([Buffer.from(t), d]), o = Buffer.alloc(8 + b.length); o.writeUInt32BE(d.length, 0); b.copy(o, 4); o.writeUInt32BE(crc(b), 4 + b.length); return o; };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 0;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(Buffer.alloc((w + 1) * h, 128))), chunk("IEND", Buffer.alloc(0))]);
+};
+it("그림을 누르면 새 탭이 아니라 앱 안에서 크게 보인다", { "가.md": "- 가 ![[큰 그림.png]]\n" }, async v => {
+  const { page } = v;
+  await v.put("attachments/큰 그림.png", bigPng(3000, 2000)); await v.open("가");
+  let tabs = 0; page.context().on("page", () => tabs++);
+  const see = () => page.evaluate(() => { const p = document.querySelector("#picV"), i = p.querySelector("img"); return { open: !p.hidden, zoom: p.classList.contains("zoom"), w: i.clientWidth, sx: p.scrollLeft }; });
+  await page.waitForFunction(() => { const i = document.querySelector("#noteBody img.pic"); return i && i.naturalWidth === 3000; });
+  await page.click("#noteBody img.pic");
+  await page.waitForFunction(() => document.querySelector("#picV img").naturalWidth === 3000);
+  let s = await see();
+  assert.deepEqual([s.open, s.zoom, s.w], [true, false, 1200]);   // 화면(1280×800)에 맞춘다
+  await page.mouse.click(1000, 400);   // 그림을 누르면 그 자리를 원래 크기로
+  s = await see();
+  assert.deepEqual([s.zoom, s.w], [true, 3000]);
+  assert.ok(s.sx > 1000, "누른 자리(오른쪽)로 굴러가 있다");
+  await page.mouse.click(600, 400);   // 한 번 더 누르면 다시 맞춘다
+  assert.deepEqual([(await see()).zoom, (await see()).w], [false, 1200]);
+  await page.keyboard.press("Escape");
+  assert.equal((await see()).open, false);
+  await page.click("#noteBody img.pic", { button: "right" });
+  await page.getByRole("menuitem", { name: "크게 보기", exact: true }).click();
+  assert.equal((await see()).open, true);
+  await page.mouse.click(20, 400);   // 그림 바깥을 누르면 닫힌다
+  assert.equal((await see()).open, false);
+  assert.equal(tabs, 0);
+});
